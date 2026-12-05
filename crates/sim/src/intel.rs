@@ -26,6 +26,13 @@ impl Reliability {
         }
     }
 
+    /// This reliability, but no better than `best`. A drone at night reports at
+    /// most `Probable`, so `Confirmed.at_most(Probable) == Probable`.
+    pub fn at_most(self, best: Reliability) -> Self {
+        // Order: Confirmed < Probable < Unclear, so the worse one is the larger.
+        self.max(best)
+    }
+
     /// Largest position error of a sighting with this reliability, in mm.
     pub const fn max_position_error(self) -> i64 {
         match self {
@@ -38,14 +45,14 @@ impl Reliability {
 
 /// Where a contact on the player's map came from.
 ///
-/// JSON form: `{"type": "informant"}` or `{"type": "squad", "callsign": "Eagle"}`.
+/// JSON form: `{"type": "informant"}` or `{"type": "unit", "callsign": "Eagle"}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Source {
     /// Briefing information from an informant, given before the mission.
     Informant,
-    /// A sighting reported by one of the player's squads.
-    Squad { callsign: String },
+    /// A sighting reported by one of the player's units (squad, drone, post).
+    Unit { callsign: String },
 }
 
 #[cfg(test)]
@@ -76,6 +83,14 @@ mod tests {
             Reliability::of_sighting(60_000, range),
             Reliability::Unclear
         );
+    }
+
+    #[test]
+    fn at_most_caps_the_reliability() {
+        use Reliability::*;
+        assert_eq!(Confirmed.at_most(Probable), Probable);
+        assert_eq!(Unclear.at_most(Probable), Unclear);
+        assert_eq!(Confirmed.at_most(Confirmed), Confirmed);
     }
 
     #[test]

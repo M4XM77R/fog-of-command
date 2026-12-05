@@ -1,15 +1,17 @@
 {
   "name": "M1 test march",
-  "squad": {
-    "callsign": "Eagle",
-    "start": { "x_m": 0, "y_m": 0 },
-    "speed_mm_per_s": 1400,
-    "speed_jitter_mm_per_s": 300
-  },
-  "route": [
-    { "name": "Blue", "x_m": 40, "y_m": 0 },
-    { "name": "Green", "x_m": 40, "y_m": 30 },
-    { "name": "Anchor", "x_m": 0, "y_m": 60 }
+  "squads": [
+    {
+      "callsign": "Eagle",
+      "start": { "x_m": 0, "y_m": 0 },
+      "speed_mm_per_s": 1400,
+      "speed_jitter_mm_per_s": 300,
+      "route": [
+        { "name": "Blue", "x_m": 40, "y_m": 0 },
+        { "name": "Green", "x_m": 40, "y_m": 30 },
+        { "name": "Anchor", "x_m": 0, "y_m": 60 }
+      ]
+    }
   ],
   "position_report_interval_s": 10
 }

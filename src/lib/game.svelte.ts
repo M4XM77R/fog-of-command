@@ -1,14 +1,37 @@
-// Reactive copy of what the backend sends. Holds no game rules.
-import { getView, onUpdate, setPaused } from "./api";
-import type { PlayerPicture, RadioEntry, Tick } from "./types";
+// Reactive copy of what the backend sends, plus the plan draft the player edits
+// before the mission. Holds no game rules: the backend checks every plan.
+import { getView, issueCommand, onUpdate, restart, setPaused, setPlan, setSpeed, startMission } from "./api";
+import type {
+  Briefing,
+  Command,
+  Debrief,
+  Phase,
+  Plan,
+  PlayerPicture,
+  RadioEntry,
+  ReconMenu,
+  Tick,
+  View,
+} from "./types";
+
+export const SPEEDS = [1, 2, 4];
 
 class Game {
   ready = $state(false);
+  /** Last refusal from the backend, shown to the player. */
+  error = $state<string | null>(null);
   seed = $state(0);
-  time = $state<Tick>(0);
+  phase = $state<Phase>("mission");
   paused = $state(false);
+  speed = $state(1);
+  time = $state<Tick>(0);
+  menu = $state<ReconMenu | null>(null);
+  briefing = $state<Briefing | null>(null);
+  /** The plan draft. Sent to the backend on every phase change. */
+  plan = $state<Plan | null>(null);
   picture = $state<PlayerPicture | null>(null);
   radioLog = $state<RadioEntry[]>([]);
+  debrief = $state<Debrief | null>(null);
 
   async connect(): Promise<() => void> {
     // Listen first so that no update between the two calls is lost.
@@ -22,12 +45,12 @@ class Game {
       this.time = update.time;
       this.picture = update.picture;
       if (update.entries.length > 0) this.radioLog.push(...update.entries);
+      if (update.phase === "debrief" && this.phase !== "debrief") {
+        void this.refresh();
+      }
     });
     const view = await getView();
-    this.seed = view.seed;
-    this.time = view.time;
-    this.paused = view.paused;
-    this.picture = view.picture;
+    this.apply(view);
     const seen = new Set(view.radio_log.map((e) => JSON.stringify(e)));
     this.radioLog = [
       ...view.radio_log,
@@ -38,10 +61,70 @@ class Game {
     return unlisten;
   }
 
+  private apply(view: View) {
+    this.seed = view.seed;
+    this.phase = view.phase;
+    this.paused = view.paused;
+    this.speed = view.speed;
+    this.time = view.time;
+    this.menu = view.menu;
+    this.briefing = view.briefing;
+    this.plan = view.plan;
+    this.picture = view.picture;
+    this.radioLog = view.radio_log;
+    this.debrief = view.debrief;
+  }
+
+  private async attempt(call: () => Promise<View | void>) {
+    try {
+      const view = await call();
+      if (view) this.apply(view);
+      this.error = null;
+    } catch (e) {
+      this.error = typeof e === "string" ? e : JSON.stringify(e);
+    }
+  }
+
+  async refresh(): Promise<void> {
+    await this.attempt(getView);
+  }
+
+  /** Goes to another phase before the mission, sending the plan draft along. */
+  async goto(phase: Phase): Promise<void> {
+    const plan = this.plan;
+    if (!plan) return;
+    await this.attempt(() => setPlan(phase, $state.snapshot(plan)));
+  }
+
+  async start(): Promise<void> {
+    const plan = this.plan;
+    if (!plan) return;
+    await this.attempt(() => startMission($state.snapshot(plan)));
+  }
+
+  async restart(): Promise<void> {
+    await this.attempt(restart);
+  }
+
+  async send(command: Command): Promise<void> {
+    await this.attempt(() => issueCommand(command));
+  }
+
   async togglePause(): Promise<void> {
     const paused = !this.paused;
     await setPaused(paused);
     this.paused = paused;
+  }
+
+  async setSpeed(speed: number): Promise<void> {
+    await this.attempt(() => setSpeed(speed));
+    if (this.error === null) this.speed = speed;
+  }
+
+  /** One step faster (`up`) or slower along `SPEEDS`. */
+  async shiftSpeed(up: boolean): Promise<void> {
+    const i = SPEEDS.indexOf(this.speed) + (up ? 1 : -1);
+    if (i >= 0 && i < SPEEDS.length) await this.setSpeed(SPEEDS[i]);
   }
 }
 

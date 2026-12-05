@@ -1,55 +1,14 @@
 <script lang="ts">
-  import { clock, clockTenths, gridRef } from "../format";
+  import { clock, clockTenths } from "../format";
   import { t } from "../i18n";
   import { reliabilityText, strengthText } from "../intel";
-  import type { Command, ContactEntry, RadioEntry, ReportKind } from "../types";
+  import { gridRef } from "../format";
+  import { isAlert, orderText, reportText } from "../text";
+  import type { Briefing, ContactEntry, RadioEntry } from "../types";
 
-  let {
-    callsign,
-    intel,
-    entries,
-  }: { callsign: string; intel: ContactEntry[]; entries: RadioEntry[] } = $props();
+  let { briefing, entries }: { briefing: Briefing; entries: RadioEntry[] } = $props();
 
   let list: HTMLOListElement | undefined = $state();
-
-  function orderText(command: Command): string {
-    switch (command.type) {
-      case "halt":
-        return t("order.halt", { to: callsign });
-      case "resume":
-        return t("order.resume", { to: callsign });
-      case "set_route":
-        return t("order.set_route", {
-          to: callsign,
-          points: command.data.map((w) => w.name).join(", "),
-        });
-    }
-  }
-
-  function reportText(kind: ReportKind): string {
-    switch (kind.type) {
-      case "acknowledged":
-        return t(`ack.${kind.data}`);
-      case "waypoint_reached":
-        return t("report.waypoint_reached", {
-          waypoint: kind.data.waypoint,
-          pos: gridRef(kind.data.pos),
-        });
-      case "position":
-        return t("report.position", { pos: gridRef(kind.data) });
-      case "route_complete":
-        return t("report.route_complete");
-      case "contact":
-        return t("report.contact", {
-          id: `C${kind.data.contact}`,
-          strength: strengthText(kind.data.strength),
-          pos: gridRef(kind.data.pos),
-          reliability: reliabilityText(kind.data.reliability),
-        });
-      case "contact_lost":
-        return t("report.contact_lost", { id: `C${kind.data.contact}` });
-    }
-  }
 
   function intelText(c: ContactEntry): string {
     return t("report.contact", {
@@ -69,11 +28,18 @@
 
 <section>
   <h2>{t("radio.title")}</h2>
-  {#if entries.length === 0 && intel.length === 0}
-    <p class="empty">{t("radio.empty")}</p>
-  {/if}
   <ol bind:this={list} class="mono">
-    {#each intel as c (c.id)}
+    {#each briefing.objective_tips as tip (tip.id)}
+      <li class="intel">
+        <span class="time">{t("radio.briefing")}</span>
+        <span class="from">{t("radio.informant")}</span>
+        <span class="text">
+          {t("mission.tip", { id: tip.id, building: tip.building })} ({reliabilityText(tip.reliability)})
+          <span class="seen">{t("report.seen_at", { time: clock(tip.observed) })}</span>
+        </span>
+      </li>
+    {/each}
+    {#each briefing.intel as c (c.id)}
       <li class="intel">
         <span class="time">{t("radio.briefing")}</span>
         <span class="from">{t("radio.informant")}</span>
@@ -84,15 +50,15 @@
       </li>
     {/each}
     {#each entries as entry, i (i)}
-      <li class={entry.type}>
+      <li class={entry.type} class:alert={entry.type === "report" && isAlert(entry.kind)}>
         {#if entry.type === "order"}
           <span class="time">{clockTenths(entry.tick)}</span>
           <span class="from">{t("radio.control")}</span>
           <span class="text">{orderText(entry.command)}</span>
         {:else}
-          <!-- Logged when Control heard it. If the squad sent it earlier, say so. -->
+          <!-- Logged when Control heard it. If the unit sent it earlier, say so. -->
           <span class="time">{clockTenths(entry.received)}</span>
-          <span class="from own">{callsign}</span>
+          <span class="from own">{entry.from}</span>
           <span class="text">
             {reportText(entry.kind)}
             {#if entry.received !== entry.tick}
@@ -103,6 +69,9 @@
       </li>
     {/each}
   </ol>
+  {#if entries.length === 0}
+    <p class="empty">{t("radio.empty")}</p>
+  {/if}
 </section>
 
 <style>
@@ -144,6 +113,9 @@
   }
   .order .text {
     color: var(--text-dim);
+  }
+  .alert .text {
+    color: var(--unknown);
   }
   .intel .from {
     color: var(--unknown);

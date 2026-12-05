@@ -1,16 +1,18 @@
 {
   "name": "M3 test recon",
-  "squad": {
-    "callsign": "Eagle",
-    "start": { "x_m": 0, "y_m": 0 },
-    "speed_mm_per_s": 1400,
-    "speed_jitter_mm_per_s": 300,
-    "spot_range_m": 50
-  },
-  "route": [
-    { "name": "Ridge", "x_m": 60, "y_m": 20 },
-    { "name": "Barn", "x_m": 120, "y_m": 60 },
-    { "name": "Well", "x_m": 60, "y_m": 110 }
+  "squads": [
+    {
+      "callsign": "Eagle",
+      "start": { "x_m": 0, "y_m": 0 },
+      "speed_mm_per_s": 1400,
+      "speed_jitter_mm_per_s": 300,
+      "spot_range_m": 50,
+      "route": [
+        { "name": "Ridge", "x_m": 60, "y_m": 20 },
+        { "name": "Barn", "x_m": 120, "y_m": 60 },
+        { "name": "Well", "x_m": 60, "y_m": 110 }
+      ]
+    }
   ],
   "position_report_interval_s": 10,
   "radio_delay_s": { "min": 2, "max": 8 },
@@ -27,16 +29,14 @@
   ],
   "intel": [
     {
-      "pos": { "x_m": 150, "y_m": 75 },
-      "strength": 3,
       "reliability": "probable",
-      "observed_s": -1800
+      "observed_s": -1800,
+      "says": { "type": "enemy", "pos": { "x_m": 150, "y_m": 75 }, "strength": 3 }
     },
     {
-      "pos": { "x_m": 100, "y_m": 135 },
-      "strength": 2,
       "reliability": "probable",
-      "observed_s": -600
+      "observed_s": -600,
+      "says": { "type": "enemy", "pos": { "x_m": 100, "y_m": 135 }, "strength": 2 }
     }
   ]
 }

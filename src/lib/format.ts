@@ -44,3 +44,8 @@ export function metres(mm: number): number {
 export function gridRef(pos: Pos): string {
   return `(${metres(pos.x).toFixed(1)}, ${metres(pos.y).toFixed(1)})`;
 }
+
+/** A duration as `MM:SS`, never negative. */
+export function duration(ticks: number): string {
+  return clock(Math.max(0, ticks));
+}

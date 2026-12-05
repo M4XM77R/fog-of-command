@@ -20,7 +20,7 @@ missions/       Missionsdaten
 ```
 
 ## Architekturregeln
-1. **Wahrheit und Lagebild sind getrennt.** `WorldState` (was wirklich passiert) verlässt nie das Backend. Das Frontend bekommt nur `PlayerPicture` (was gemeldet wurde).
+1. **Wahrheit und Lagebild sind getrennt.** `WorldState` (was wirklich passiert) verlässt nie das Backend. Das Frontend bekommt nur `PlayerPicture` (was gemeldet wurde). Einzige Ausnahme: nach Missionsende bekommt das Frontend die Nachbesprechung (`Debrief`), die Wahrheit und Lagebild vergleicht. Nie vorher.
 2. **Deterministisch:** fester Tick, Zufall nur über einen RNG mit Seed. Gleicher Seed und gleiche Befehle ergeben denselben Verlauf.
 3. Die UI enthält keine Spiellogik.
 4. Missionen sind Daten. Eine neue Mission braucht keinen neuen Code.
@@ -37,7 +37,7 @@ cargo run -p sim --features truth-dump --example run -- 42 --truth   # plus Wahr
 cargo clippy -p sim --all-targets --all-features -- -D warnings   # prüft auch truth-dump
 npm install                                # einmalig, nach Änderungen an package.json
 npm run check                              # svelte-check, Warnungen zählen als Fehler
-npm run tauri dev                          # Fenster; optional FOG_SEED=7, FOG_MISSION=<pfad.json>
+npm run tauri dev                          # Fenster, Standardmission missions/nachtlicht.json; optional FOG_SEED=7, FOG_MISSION=<pfad.json>
 ```
 Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.

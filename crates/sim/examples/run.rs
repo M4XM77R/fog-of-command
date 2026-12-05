@@ -6,7 +6,7 @@
 
 use std::process::ExitCode;
 
-use sim::{Command, Mission, ScheduledCommand, Simulation, Tick};
+use sim::{Action, Command, Mission, Plan, ReportedStatus, ScheduledCommand, Simulation, Tick};
 
 const DEFAULT_MISSION: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../missions/m3_test.json");
 /// Safety stop: 10 minutes of game time.
@@ -38,17 +38,21 @@ fn main() -> ExitCode {
         }
     };
 
-    // Demo script: halt for a short while to show acknowledgements.
+    // Demo script: the first squad halts for a short while to show acknowledgements.
+    let first = mission.squads[0].callsign.as_str();
     let script = vec![
-        ScheduledCommand::new(Tick::from_secs(12), Command::Halt),
-        ScheduledCommand::new(Tick::from_secs(20), Command::Resume),
+        ScheduledCommand::new(Tick::from_secs(12), Command::order(first, Action::Halt)),
+        ScheduledCommand::new(Tick::from_secs(20), Command::order(first, Action::Resume)),
     ];
 
+    let callsigns: Vec<&str> = mission.squads.iter().map(|s| s.callsign.as_str()).collect();
     println!(
-        "mission: {}  seed: {seed}  squad: {}",
-        mission.name, mission.squad.callsign
+        "mission: {}  seed: {seed}  squads: {}",
+        mission.name,
+        callsigns.join(", ")
     );
-    let mut sim = Simulation::new(&mission, seed, script);
+    // The mission's suggested routes, no recon bought.
+    let mut sim = Simulation::new(&mission, seed, &Plan::suggested(&mission), script);
     for intel in &sim.picture().briefing().intel {
         let strength = intel.strength.map_or("?".to_owned(), |s| s.to_string());
         println!(
@@ -58,14 +62,21 @@ fn main() -> ExitCode {
     }
     while sim.tick() <= MAX_TICK {
         for report in sim.step() {
-            println!("{}: {report}", mission.squad.callsign);
+            println!("{report}");
         }
-        let done = sim.picture().route_complete()
-            && sim.pending_commands() == 0
-            && sim.reports_in_flight() == 0;
+        let all_done = sim
+            .picture()
+            .units()
+            .iter()
+            .all(|u| u.status == ReportedStatus::RouteComplete);
+        let done = sim.outcome().is_some()
+            || (all_done && sim.pending_commands() == 0 && sim.reports_in_flight() == 0);
         if done {
             break;
         }
+    }
+    if let Some(outcome) = sim.outcome() {
+        println!("outcome: {outcome:?}");
     }
     if truth {
         print_truth(&sim);

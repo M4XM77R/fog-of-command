@@ -14,5 +14,5 @@ export function reliabilityText(reliability: Reliability): string {
 export function sourceText(contact: ContactEntry): string {
   return contact.source.type === "informant"
     ? t("source.informant")
-    : t("source.squad", { callsign: contact.source.callsign });
+    : t("source.unit", { callsign: contact.source.callsign });
 }

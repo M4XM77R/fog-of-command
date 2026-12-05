@@ -9,6 +9,10 @@
     moving: "▶",
     halted: "■",
     route_complete: "✓",
+    securing: "⊕",
+    returning: "↩",
+    grounded: "▽",
+    observing: "◉",
   };
 </script>
 
@@ -18,13 +22,19 @@
   .badge {
     font-size: 12px;
   }
-  .moving {
+  .moving,
+  .observing {
     color: var(--own);
   }
-  .halted {
+  .halted,
+  .returning,
+  .securing {
     color: var(--unknown);
   }
   .route_complete {
     color: var(--civilian);
+  }
+  .grounded {
+    color: var(--text-dim);
   }
 </style>

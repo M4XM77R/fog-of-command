@@ -1,0 +1,95 @@
+{
+  "name": "Nightlight",
+  "text_key": "nachtlicht",
+  "time_limit_s": 2400,
+  "squads": [
+    {
+      "callsign": "Eagle",
+      "start": { "x_m": 0, "y_m": 0 },
+      "speed_mm_per_s": 1400,
+      "speed_jitter_mm_per_s": 300,
+      "spot_range_m": 50
+    },
+    {
+      "callsign": "Viper",
+      "start": { "x_m": 0, "y_m": 25 },
+      "speed_mm_per_s": 1400,
+      "speed_jitter_mm_per_s": 300,
+      "spot_range_m": 50
+    }
+  ],
+  "position_report_interval_s": 30,
+  "radio_delay_s": { "min": 2, "max": 8 },
+  "enemies": [
+    { "id": "barn-guards", "strength": 2, "start": { "x_m": 470, "y_m": 318 } },
+    {
+      "id": "farm-patrol",
+      "strength": 2,
+      "start": { "x_m": 390, "y_m": 340 },
+      "patrol": [
+        { "x_m": 450, "y_m": 420 },
+        { "x_m": 530, "y_m": 380 },
+        { "x_m": 520, "y_m": 290 }
+      ],
+      "speed_mm_per_s": 700
+    },
+    { "id": "checkpoint", "strength": 2, "start": { "x_m": 300, "y_m": 230 } }
+  ],
+  "enemy_detect_range_m": 20,
+  "intel": [
+    {
+      "cost": 0,
+      "reliability": "probable",
+      "observed_s": -7200,
+      "says": { "type": "objective_in", "building": "House" }
+    },
+    {
+      "cost": 1,
+      "reliability": "probable",
+      "observed_s": -3600,
+      "says": { "type": "enemy", "pos": { "x_m": 304, "y_m": 226 }, "strength": 2 }
+    },
+    {
+      "cost": 1,
+      "reliability": "probable",
+      "observed_s": -5400,
+      "says": { "type": "enemy", "pos": { "x_m": 474, "y_m": 322 }, "strength": 2 }
+    }
+  ],
+  "recon": { "points": 5, "post_cost": 2, "drone_s_per_point": 240 },
+  "drone": {
+    "callsign": "Hawk",
+    "base": { "x_m": -30, "y_m": -30 },
+    "speed_mm_per_s": 12000,
+    "spot_range_m": 80
+  },
+  "observation_post": {
+    "callsign": "Owl",
+    "spot_range_m": 150,
+    "sites": [
+      { "name": "Hill", "x_m": 390, "y_m": 470 },
+      { "name": "Mill", "x_m": 570, "y_m": 300 }
+    ]
+  },
+  "buildings": [
+    { "name": "House", "x_m": 420, "y_m": 380, "civilians": 4 },
+    { "name": "Barn", "x_m": 480, "y_m": 330, "guards": 1, "objective": true }
+  ],
+  "exfil": { "name": "Pickup", "x_m": 45, "y_m": -35, "radius_m": 20 },
+  "phase_lines": [
+    {
+      "name": "Red",
+      "from": { "x_m": -100, "y_m": 150 },
+      "to": { "x_m": 700, "y_m": 150 }
+    },
+    {
+      "name": "Blue",
+      "from": { "x_m": -100, "y_m": 280 },
+      "to": { "x_m": 700, "y_m": 280 }
+    }
+  ],
+  "no_go_zones": [{ "name": "Village", "x_m": 200, "y_m": 150, "radius_m": 50 }],
+  "alarm_evacuate_s": 300,
+  "secure_range_m": 15,
+  "secure_s": 30
+}

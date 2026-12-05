@@ -1,30 +1,43 @@
 //! The same seed and commands give the same course of events (M1), also when
-//! commands are given live while the simulation runs (M2), and with enemies,
-//! sightings and radio delay (M3).
+//! commands are given live while the simulation runs (M2), with enemies,
+//! sightings and radio delay (M3), and with a plan, several units, code words
+//! and the drone (M4).
 
-use sim::{Command, Mission, Pos, Report, ScheduledCommand, Simulation, Tick, Waypoint};
+use sim::{
+    Action, Codeword, CodewordOrder, Command, Mission, Plan, Pos, Report, ScheduledCommand,
+    Simulation, Tick, Waypoint,
+};
 
 const M1_TEST: &str = include_str!("../../../missions/m1_test.json");
 const M3_TEST: &str = include_str!("../../../missions/m3_test.json");
+const NACHTLICHT: &str = include_str!("../../../missions/nachtlicht.json");
+
+fn eagle(action: Action) -> Command {
+    Command::order("Eagle", action)
+}
+
+fn sim(mission: &Mission, seed: u64, commands: Vec<ScheduledCommand>) -> Simulation {
+    Simulation::new(mission, seed, &Plan::suggested(mission), commands)
+}
 
 fn script() -> Vec<ScheduledCommand> {
     vec![
-        ScheduledCommand::new(Tick::from_secs(12), Command::Halt),
-        ScheduledCommand::new(Tick::from_secs(20), Command::Resume),
-        ScheduledCommand::new(Tick::from_secs(25), Command::Resume),
+        ScheduledCommand::new(Tick::from_secs(12), eagle(Action::Halt)),
+        ScheduledCommand::new(Tick::from_secs(20), eagle(Action::Resume)),
+        ScheduledCommand::new(Tick::from_secs(25), eagle(Action::Resume)),
         ScheduledCommand::new(
             Tick::from_secs(150),
-            Command::SetRoute(vec![Waypoint {
+            eagle(Action::SetRoute(vec![Waypoint {
                 name: "Home".into(),
                 pos: Pos::new(0, 0),
-            }]),
+            }])),
         ),
     ]
 }
 
 fn run(seed: u64) -> Vec<Report> {
     let mission = Mission::from_json(M1_TEST).expect("valid mission");
-    let mut sim = Simulation::new(&mission, seed, script());
+    let mut sim = sim(&mission, seed, script());
     sim.run_until(Tick::from_secs(300))
 }
 
@@ -61,22 +74,22 @@ fn route_is_completed_in_order_with_any_seed() {
 #[test]
 fn live_commands_replay_identically_from_the_command_log() {
     let mission = Mission::from_json(M1_TEST).expect("valid mission");
-    let mut live = Simulation::new(&mission, 7, vec![]);
+    let mut live = sim(&mission, 7, vec![]);
     let mut reports = Vec::new();
     while live.tick() <= Tick::from_secs(120) {
         match live.tick().0 {
-            83 => live.issue(Command::Halt),
-            140 => live.issue(Command::Resume),
-            401 => live.issue(Command::SetRoute(vec![Waypoint {
+            83 => live.issue(eagle(Action::Halt)),
+            140 => live.issue(eagle(Action::Resume)),
+            401 => live.issue(eagle(Action::SetRoute(vec![Waypoint {
                 name: "Point 1".into(),
                 pos: Pos::from_metres(-10, 5),
-            }])),
+            }]))),
             _ => {}
         }
         reports.extend(live.step());
     }
 
-    let mut replay = Simulation::new(&mission, 7, live.command_log().to_vec());
+    let mut replay = sim(&mission, 7, live.command_log().to_vec());
     assert_eq!(replay.run_until(Tick::from_secs(120)), reports);
     assert_eq!(replay.picture(), live.picture());
 }
@@ -84,12 +97,12 @@ fn live_commands_replay_identically_from_the_command_log() {
 #[test]
 fn m3_mission_replays_identically_with_sightings_and_delay() {
     let mission = Mission::from_json(M3_TEST).expect("valid mission");
-    let mut live = Simulation::new(&mission, 42, vec![]);
+    let mut live = sim(&mission, 42, vec![]);
     let mut reports = Vec::new();
     while live.tick() <= Tick::from_secs(240) {
         match live.tick().0 {
-            300 => live.issue(Command::Halt),
-            420 => live.issue(Command::Resume),
+            300 => live.issue(eagle(Action::Halt)),
+            420 => live.issue(eagle(Action::Resume)),
             _ => {}
         }
         reports.extend(live.step());
@@ -105,10 +118,52 @@ fn m3_mission_replays_identically_with_sightings_and_delay() {
         "and delayed reports"
     );
 
-    let mut replay = Simulation::new(&mission, 42, live.command_log().to_vec());
+    let mut replay = sim(&mission, 42, live.command_log().to_vec());
     assert_eq!(replay.run_until(Tick::from_secs(240)), reports);
     assert_eq!(replay.picture(), live.picture());
 
-    let mut other_seed = Simulation::new(&mission, 43, live.command_log().to_vec());
+    let mut other_seed = sim(&mission, 43, live.command_log().to_vec());
     assert_ne!(other_seed.run_until(Tick::from_secs(240)), reports);
+}
+
+#[test]
+fn nachtlicht_replays_identically_with_plan_drone_and_code_words() {
+    let mission = Mission::from_json(NACHTLICHT).expect("valid mission");
+    let mut plan = Plan::suggested(&mission);
+    plan.recon.drone_points = 2;
+    plan.recon.post = Some(1);
+    plan.recon.tips = vec![];
+    let wp = |name: &str, x: i64, y: i64| Waypoint {
+        name: name.into(),
+        pos: Pos::from_metres(x, y),
+    };
+    plan.squads[0].route = vec![wp("E1", 350, 60), wp("E2", 600, 250)];
+    plan.squads[1].on_codeword = vec![CodewordOrder {
+        codeword: Codeword::Anchor,
+        action: Action::SetRoute(vec![wp("V1", 100, 300)]),
+    }];
+    let mut live = Simulation::new(&mission, 42, &plan, vec![]);
+    let mut reports = Vec::new();
+    while live.tick() <= Tick::from_secs(400) {
+        match live.tick().0 {
+            10 => live.issue(Command::order(
+                "Hawk",
+                Action::SetRoute(vec![wp("Over", 450, 350)]),
+            )),
+            900 => live.issue(Command::Codeword {
+                word: Codeword::Anchor,
+            }),
+            _ => {}
+        }
+        reports.extend(live.step());
+    }
+    assert!(reports.iter().any(|r| r.from == "Hawk"), "the drone flew");
+    assert!(
+        reports.iter().any(|r| r.from == "Owl"),
+        "the post saw something"
+    );
+
+    let mut replay = Simulation::new(&mission, 42, &plan, live.command_log().to_vec());
+    assert_eq!(replay.run_until(Tick::from_secs(400)), reports);
+    assert_eq!(replay.picture(), live.picture());
 }

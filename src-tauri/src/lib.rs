@@ -2,19 +2,20 @@
 //!
 //! A background thread advances the simulation every 100 ms and sends each
 //! `Update` to the UI as the event `sim://update`. The UI only ever sees the
-//! `PlayerPicture`, never the `WorldState` (rule 1).
+//! `PlayerPicture`, never the `WorldState`, and the `Debrief` only after the
+//! mission (rule 1).
 
 mod session;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use sim::{Command, Mission};
+use sim::{Command, Mission, Plan};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use session::{Session, View};
+use session::{Phase, Session, SessionError, View};
 
-const DEFAULT_MISSION: &str = include_str!("../../missions/m3_test.json");
+const DEFAULT_MISSION: &str = include_str!("../../missions/nachtlicht.json");
 const DEFAULT_SEED: u64 = 42;
 /// One tick of game time in real time (1:1).
 const TICK: Duration = Duration::from_millis(100);
@@ -34,8 +35,8 @@ fn get_view(state: State<'_, Shared>) -> View {
 }
 
 #[tauri::command]
-fn issue_command(command: Command, state: State<'_, Shared>) {
-    lock(&state).issue(command);
+fn issue_command(command: Command, state: State<'_, Shared>) -> Result<(), SessionError> {
+    lock(&state).issue(command)
 }
 
 #[tauri::command]
@@ -43,7 +44,34 @@ fn set_paused(paused: bool, state: State<'_, Shared>) {
     lock(&state).set_paused(paused);
 }
 
-/// Mission from `FOG_MISSION` (path to a JSON file), else the bundled test mission.
+#[tauri::command]
+fn set_speed(speed: u8, state: State<'_, Shared>) -> Result<(), SessionError> {
+    lock(&state).set_speed(speed)
+}
+
+/// Moves between the phases before the mission and stores the plan draft.
+#[tauri::command]
+fn set_plan(phase: Phase, plan: Plan, state: State<'_, Shared>) -> Result<View, SessionError> {
+    let mut session = lock(&state);
+    session.plan(phase, plan)?;
+    Ok(session.view())
+}
+
+#[tauri::command]
+fn start_mission(plan: Plan, state: State<'_, Shared>) -> Result<View, SessionError> {
+    let mut session = lock(&state);
+    session.start(plan)?;
+    Ok(session.view())
+}
+
+#[tauri::command]
+fn restart(state: State<'_, Shared>) -> View {
+    let mut session = lock(&state);
+    session.restart();
+    session.view()
+}
+
+/// Mission from `FOG_MISSION` (path to a JSON file), else "Nightlight".
 /// Seed from `FOG_SEED`, else 42.
 fn load_session() -> Result<Session, String> {
     let json = match std::env::var("FOG_MISSION") {
@@ -55,7 +83,7 @@ fn load_session() -> Result<Session, String> {
         Ok(s) => s.parse().map_err(|e| format!("FOG_SEED {s:?}: {e}"))?,
         Err(_) => DEFAULT_SEED,
     };
-    Ok(Session::new(&mission, seed))
+    Ok(Session::new(mission, seed))
 }
 
 fn spawn_ticker(app: AppHandle, shared: Shared) {
@@ -90,7 +118,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_view,
             issue_command,
-            set_paused
+            set_paused,
+            set_speed,
+            set_plan,
+            start_mission,
+            restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

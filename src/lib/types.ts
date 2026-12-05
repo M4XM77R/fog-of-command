@@ -15,19 +15,38 @@ export interface Waypoint {
   pos: Pos;
 }
 
-export type CommandKind = "halt" | "resume" | "set_route";
+export type Codeword = "anchor" | "lantern" | "granite" | "heron" | "abort";
+export const PLANNABLE_CODEWORDS: Codeword[] = ["anchor", "lantern", "granite", "heron"];
 
-export type Command =
+export type ActionKind = "halt" | "resume" | "set_route" | "secure";
+
+export type Action =
   | { type: "halt" }
   | { type: "resume" }
-  | { type: "set_route"; data: Waypoint[] };
+  | { type: "set_route"; data: Waypoint[] }
+  | { type: "secure"; data: string };
+
+export type Command =
+  | { type: "order"; to: string; action: Action; on: Codeword | null }
+  | { type: "codeword"; word: Codeword };
+
+export interface CodewordOrder {
+  codeword: Codeword;
+  action: Action;
+}
 
 export type Reliability = "confirmed" | "probable" | "unclear";
 
-export type Source = { type: "informant" } | { type: "squad"; callsign: string };
+export type Source = { type: "informant" } | { type: "unit"; callsign: string };
+
+export type Pace = "quiet" | "fast";
+export type ContactRule = "hold" | "continue" | "evade";
+export type UnitKind = "squad" | "drone" | "post";
+export type SecureFailure = "not_in_position" | "outnumbered";
 
 export type ReportKind =
-  | { type: "acknowledged"; data: CommandKind }
+  | { type: "acknowledged"; data: { action: ActionKind; on: Codeword | null } }
+  | { type: "codeword_received"; data: Codeword }
   | { type: "waypoint_reached"; data: { waypoint: string; pos: Pos } }
   | { type: "position"; data: Pos }
   | { type: "route_complete" }
@@ -35,12 +54,40 @@ export type ReportKind =
       type: "contact";
       data: { contact: number; pos: Pos; strength: number | null; reliability: Reliability };
     }
-  | { type: "contact_lost"; data: { contact: number } };
+  | { type: "contact_lost"; data: { contact: number } }
+  | {
+      type: "on_contact";
+      data: { rule: ContactRule; contact: number; retreat_to: Waypoint | null };
+    }
+  | { type: "phase_line"; data: { line: string } }
+  | {
+      type: "building";
+      data: {
+        building: string;
+        persons: number | null;
+        armed: boolean | null;
+        reliability: Reliability;
+      };
+    }
+  | { type: "compromised" }
+  | { type: "objective_secured"; data: { building: string } }
+  | { type: "objective_not_found"; data: { building: string } }
+  | { type: "secure_failed"; data: { building: string; reason: SecureFailure } }
+  | { type: "drone_launched" }
+  | { type: "drone_returning" }
+  | { type: "drone_landed" }
+  | { type: "drone_unavailable" };
 
-/** `tick`: when the squad sent it (and saw what it reports). `received`: when Control got it. */
-export type RadioEntry =
-  | { type: "order"; tick: Tick; command: Command }
-  | { type: "report"; tick: Tick; received: Tick; kind: ReportKind };
+export interface Report {
+  from: string;
+  /** When the unit sent it (and saw what it reports). */
+  tick: Tick;
+  /** When Control got it. */
+  received: Tick;
+  kind: ReportKind;
+}
+
+export type RadioEntry = { type: "order"; tick: Tick; command: Command } | ({ type: "report" } & Report);
 
 /** An enemy contact on the map. Intel and sightings are never merged. */
 export interface ContactEntry {
@@ -55,50 +102,205 @@ export interface ContactEntry {
   /** Ticks from mission start. Negative: before the mission. */
   observed: number;
   received: Tick;
-  /** Tick the squad lost sight of it, if it did. */
+  /** Tick the unit lost sight of it, if it did. */
   lost: Tick | null;
 }
 
-export type ReportedStatus = "moving" | "halted" | "route_complete";
+export interface Area {
+  name: string;
+  centre: Pos;
+  radius: number;
+}
+
+export interface PhaseLine {
+  name: string;
+  from: Pos;
+  to: Pos;
+}
+
+export interface UnitBrief {
+  callsign: string;
+  kind: UnitKind;
+  start: Pos;
+}
+
+export interface ObjectiveTip {
+  id: string;
+  building: string;
+  reliability: Reliability;
+  observed: number;
+}
 
 export interface Briefing {
   mission: string;
-  callsign: string;
-  start: Pos;
-  route: Waypoint[];
+  text_key: string | null;
+  /** 0: no time limit. */
+  time_limit: Tick;
   position_report_interval: Tick;
+  units: UnitBrief[];
+  buildings: Waypoint[];
+  phase_lines: PhaseLine[];
+  no_go_zones: Area[];
+  exfil: Area | null;
   intel: ContactEntry[];
+  objective_tips: ObjectiveTip[];
+  drone_time: Tick;
 }
+
+export type ReportedStatus =
+  | "moving"
+  | "halted"
+  | "route_complete"
+  | "securing"
+  | "returning"
+  | "grounded"
+  | "observing";
 
 export interface PositionFix {
   tick: Tick;
   pos: Pos;
 }
 
-export interface PlayerPicture {
-  briefing: Briefing;
+export interface UnitPicture {
+  callsign: string;
+  kind: UnitKind;
   ordered_route: Waypoint[];
   /** Part of `ordered_route` not yet reported as reached. */
   remaining_route: Waypoint[];
   last_position: PositionFix | null;
   reached: string[];
   status: ReportedStatus;
+  waiting: CodewordOrder[];
+  fallback: Waypoint[];
+  pace: Pace;
+  on_contact: ContactRule;
+  compromised: boolean;
+  escorting: boolean;
+  launched: Tick | null;
+  /** Dead-reckoned position from the last fix, route and briefed speed. */
+  estimate: Estimate;
+}
+
+export interface Estimate {
+  pos: Pos;
+  /** How far off the unit may be, in mm. */
+  radius: number;
+}
+
+export interface BuildingReport {
+  source: Source;
+  persons: number | null;
+  armed: boolean | null;
+  reliability: Reliability;
+  observed: Tick;
+  received: Tick;
+}
+
+export interface BuildingEntry {
+  name: string;
+  pos: Pos;
+  report: BuildingReport | null;
+}
+
+export interface PlayerPicture {
+  briefing: Briefing;
+  units: UnitPicture[];
   /** Briefing intel first, then sightings in the order first reported. */
   contacts: ContactEntry[];
+  buildings: BuildingEntry[];
+  objective_secured: boolean;
 }
 
-/** Full state, from the `get_view` command. */
+export interface Recon {
+  tips: number[];
+  post: number | null;
+  drone_points: number;
+}
+
+export interface SquadPlan {
+  route: Waypoint[];
+  fallback: Waypoint[];
+  on_codeword: CodewordOrder[];
+  pace: Pace;
+  on_contact: ContactRule;
+}
+
+export interface Plan {
+  recon: Recon;
+  squads: SquadPlan[];
+}
+
+export interface TipOffer {
+  index: number;
+  id: string;
+  cost: number;
+}
+
+export interface ReconMenu {
+  budget: { points: number; post_cost: number; drone_s_per_point: number };
+  tips: TipOffer[];
+  post_callsign: string | null;
+  post_sites: Waypoint[];
+  post_range: number;
+  drone_callsign: string | null;
+  drone_range: number;
+}
+
+export type Outcome =
+  | { type: "success" }
+  | { type: "aborted" }
+  | { type: "failed"; reason: "dawn" | "objective_moved" };
+
+export type Criterion = "mission" | "own_people" | "civilians" | "rules" | "time";
+export type Grade = "good" | "partial" | "bad";
+
+export type Detail =
+  | { type: "outcome"; outcome: Outcome }
+  | { type: "compromised"; squads: number }
+  | { type: "civilians"; endangered: boolean }
+  | { type: "violations"; count: number }
+  | { type: "time_left"; left: Tick }
+  | { type: "dawn" };
+
+export interface Grading {
+  criterion: Criterion;
+  grade: Grade;
+  detail: Detail;
+}
+
+export interface Debrief {
+  outcome: Outcome;
+  ended_at: Tick;
+  time_limit: Tick;
+  gradings: Grading[];
+  alarm_at: Tick | null;
+  enemies: { strength: number; start: Pos; pos: Pos; contacts: string[] }[];
+  buildings: { name: string; pos: Pos; civilians: number; guards: number; objective: boolean }[];
+  units: { callsign: string; pos: Pos; compromised: boolean }[];
+  intel: { id: string; correct: boolean }[];
+}
+
+export type Phase = "mission" | "recon" | "planning" | "briefing" | "running" | "debrief";
+
+/** Full state, from `get_view` and the phase commands. */
 export interface View {
   seed: number;
-  time: Tick;
+  phase: Phase;
   paused: boolean;
-  picture: PlayerPicture;
+  speed: number;
+  menu: ReconMenu;
+  plan: Plan;
+  briefing: Briefing;
+  time: Tick;
+  picture: PlayerPicture | null;
   radio_log: RadioEntry[];
+  debrief: Debrief | null;
 }
 
-/** One tick, from the `sim://update` event. */
+/** From the `sim://update` event. */
 export interface Update {
   time: Tick;
+  phase: Phase;
   picture: PlayerPicture;
   entries: RadioEntry[];
 }

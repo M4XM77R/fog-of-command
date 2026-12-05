@@ -88,6 +88,28 @@ impl fmt::Display for Pos {
     }
 }
 
+/// Whether the segment `a`-`b` crosses the segment `c`-`d`.
+///
+/// Ending on the line counts as crossing, starting on it does not, so a squad
+/// that stops exactly on a phase line crosses it once. Exact integer maths.
+pub fn segments_cross(a: Pos, b: Pos, c: Pos, d: Pos) -> bool {
+    // Sign of the cross product: on which side of the line p-q does r lie?
+    fn side(p: Pos, q: Pos, r: Pos) -> i64 {
+        let v =
+            (q.x - p.x) as i128 * (r.y - p.y) as i128 - (q.y - p.y) as i128 * (r.x - p.x) as i128;
+        v.signum() as i64
+    }
+    if a == b {
+        return false;
+    }
+    let (s1, s2) = (side(c, d, a), side(c, d, b));
+    let (s3, s4) = (side(a, b, c), side(a, b, d));
+    if s1 == 0 {
+        return false;
+    }
+    s1 * s2 <= 0 && s3 * s4 <= 0
+}
+
 /// A named point on a route, e.g. "Blue".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waypoint {
@@ -139,6 +161,31 @@ mod tests {
         let start = Pos::new(0, 0);
         assert_eq!(start.step_towards(Pos::new(1000, 0), 0), (start, false));
         assert_eq!(start.step_towards(Pos::new(1000, 0), -50), (start, false));
+    }
+
+    #[test]
+    fn segments_cross_exactly() {
+        let line = (Pos::new(0, 1000), Pos::new(10_000, 1000));
+        let cross = |a, b| segments_cross(a, b, line.0, line.1);
+        assert!(cross(Pos::new(500, 0), Pos::new(500, 2000)));
+        assert!(
+            cross(Pos::new(500, 0), Pos::new(500, 1000)),
+            "ending on it counts"
+        );
+        assert!(!cross(Pos::new(500, 0), Pos::new(500, 999)));
+        assert!(
+            !cross(Pos::new(-500, 0), Pos::new(-500, 2000)),
+            "beyond its end"
+        );
+        assert!(
+            !cross(Pos::new(0, 1000), Pos::new(5000, 1000)),
+            "walking along it"
+        );
+        assert!(
+            !cross(Pos::new(500, 1000), Pos::new(500, 2000)),
+            "only once"
+        );
+        assert!(!cross(Pos::new(7, 7), Pos::new(7, 7)), "standing still");
     }
 
     #[test]
