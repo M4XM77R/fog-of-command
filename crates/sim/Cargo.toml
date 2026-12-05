@@ -1,0 +1,14 @@
+[package]
+name = "sim"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Deterministic simulation core, free of Tauri and UI dependencies."
+publish = false
+
+[dependencies]
+# Missions are data (architecture rule 4): JSON parsing via serde.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Seedable RNG whose output is stable across platforms and versions (rule 2).
+rand_chacha = "0.9"

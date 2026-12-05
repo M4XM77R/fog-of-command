@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+## Projekt
+**Name noch offen.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur.
+Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit lesen.
+
+## Stack
+- Desktop-App mit **Tauri 2**
+- Backend und Simulation: **Rust**
+- Frontend: **Svelte + TypeScript**
+- Karte: SVG
+- Missionen: JSON-Dateien in `missions/`
+
+## Struktur
+```
+crates/sim/     reine Simulation, ohne Tauri- oder UI-Abhängigkeit
+src-tauri/      Commands und Events, nur dünne Brücke
+src/            Svelte-UI
+missions/       Missionsdaten
+```
+
+## Architekturregeln
+1. **Wahrheit und Lagebild sind getrennt.** `WorldState` (was wirklich passiert) verlässt nie das Backend. Das Frontend bekommt nur `PlayerPicture` (was gemeldet wurde).
+2. **Deterministisch:** fester Tick, Zufall nur über einen RNG mit Seed. Gleicher Seed und gleiche Befehle ergeben denselben Verlauf.
+3. Die UI enthält keine Spiellogik.
+4. Missionen sind Daten. Eine neue Mission braucht keinen neuen Code.
+5. Befehle und Meldungen sind typisierte Enums, keine freien Strings.
+
+## Befehle
+Nach dem Anlegen des Projekts hier eintragen und aktuell halten.
+```
+cargo test -p sim
+cargo clippy --all-targets -- -D warnings
+cargo fmt --check
+cargo run -p sim --example run -- <seed>   # Terminal-Runner (M1), z. B. Seed 42
+npm run check                              # ab M2
+npm run tauri dev                          # ab M2
+```
+Voraussetzung: Rust 1.85 oder neuer (Edition 2024).
+
+## Arbeitsweise
+- Kleine Schritte: erst kurzer Plan, dann Code.
+- Immer nur den aktuellen Meilenstein aus `DESIGN.md` bauen. Ideen darüber hinaus in `IDEAS.md` notieren.
+- Jede Regel in `crates/sim` bekommt einen Test.
+- "Fertig" heißt: Tests, Clippy, Format und `npm run check` laufen fehlerfrei.
+  - Ausnahme M1: `npm run check` entfällt, bis es in M2 ein Frontend gibt.
+- Neue Abhängigkeiten vorher begründen.
+- Ich lerne Rust: neue Konzepte (Ownership, Traits, Lifetimes) beim ersten Auftauchen in 2 bis 3 Sätzen erklären.
+- Bei Unklarheiten im Design nachfragen, nichts erfinden.
+
+## Sprache
+- Code, Bezeichner, Kommentare, Commits und Terminal-Ausgaben: Englisch
+- Texte im Spiel: Englisch, gesammelt in Sprachdateien (ab M2)
+
+## Inhaltliche Grenzen
+Fiktive Einheit, fiktive Länder, keine echten Abzeichen, Personen oder laufenden Konflikte. Taktik bleibt spielerisch abstrakt.
+
+## Usage sparen (ohne an Qualität zu sparen)
+- Standard: im Plan-Modus planen, danach direkt und selbst umsetzen.
+- Nur die Dateien lesen, die für die Aufgabe nötig sind. Erst suchen, dann gezielt lesen.
+- Antworten kurz halten: kein Wiederholen von Code, keine langen Zusammenfassungen.
+- Während der Arbeit leise testen (`cargo test -p sim -q`). Die volle Prüfung erst am Ende.
+- Subagenten kosten zusätzliche Usage. Nur in diesen Fällen einsetzen:
+  - `scout`: breite Suche über viele Dateien
+  - `deep-solver`: derselbe Fehler nach 2 Versuchen noch da, kniffliger Borrow-Checker- oder Architekturfall
+- Nach 3 erfolglosen Versuchen insgesamt: stoppen, Stand erklären, nachfragen.
+- Nach jedem Meilenstein: Stand in `STATUS.md` (max. 20 Zeilen) festhalten, committen nur auf Anweisung, `/clear` empfehlen.
+- Zu Beginn einer Sitzung zuerst `STATUS.md` lesen, falls vorhanden.
