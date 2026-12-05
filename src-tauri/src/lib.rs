@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use session::{Session, View};
 
-const DEFAULT_MISSION: &str = include_str!("../../missions/m1_test.json");
+const DEFAULT_MISSION: &str = include_str!("../../missions/m3_test.json");
 const DEFAULT_SEED: u64 = 42;
 /// One tick of game time in real time (1:1).
 const TICK: Duration = Duration::from_millis(100);

@@ -1,14 +1,13 @@
 # STATUS.md
 
-Stand: 2026-12-05, Meilenstein **M2 fertig**. M1 ist committet als `956635a`.
+Stand: 2026-12-05, Meilenstein **M3 fertig**, Handtest bestanden. M1 committet als `956635a`, M2 als `b890533`.
 
-- `crates/sim`: Befehle auch zur Laufzeit (`Simulation::issue`), laufen im nächsten Tick. `command_log()` macht jeden Lauf wiederholbar (Test: live == Replay).
-- `PlayerPicture`: Briefing, befohlene und verbleibende Route, letzte gemeldete Position, Status aus Quittungen, Funkprotokoll (Befehle + Meldungen). Alles per serde als JSON.
-- `src-tauri`: dünne Brücke. Ticker-Thread, 100 ms = 1:1, Event `sim://update`, Commands `get_view`, `issue_command`, `set_paused`. Pause gehört zur Brücke, nicht zur Simulation.
-- Mission `missions/m1_test.json` und Seed 42 als Standard, änderbar über `FOG_MISSION` und `FOG_SEED`.
-- `src/`: Svelte 5 + Vite (ohne SvelteKit). Karte (SVG) zeigt nur Gemeldetes, Funkprotokoll, Trupp-Liste, Uhr, Befehlsleiste (Eagle + Halt/Weiter/Vorrücken + Wegpunkt oder Kartenpunkt).
-- Spieltexte in `src/lib/i18n/en.json`. TS-Typen in `src/lib/types.ts`, JSON-Form per Rust-Test festgenagelt.
-- Tastatur: Leertaste pausiert, `1` wählt Eagle.
-- Tests: 40 (sim: 34 Unit + 4 Determinismus; Brücke: 2). Clippy, Format, `npm run check` sauber.
-- Neue Abhängigkeiten: tauri 2.11, tauri-build; npm: svelte, vite, svelte-check, typescript, @tauri-apps/api + cli (auf 2.11 gepinnt, passend zur Crate).
-- Nächster Schritt: M3 (Lagebild: Gegner, Verlässlichkeit, verspätete Meldungen).
+- Mission (optional, `m1_test.json` bleibt gültig): `enemies` (Wahrheit, stehend oder Patrouille in Schleife), `intel` (Informant, darf falsch sein), `squad.spot_range_m`, `radio_delay_s {min, max}`. Testmission `missions/m3_test.json` ist Standard in Fenster und Runner.
+- Sichtung: nach Entfernung, Drittel der Sichtweite → `confirmed` (exakt) / `probable` (±10 m, Stärke ±1) / `unclear` (±25 m, Stärke unbekannt). Meldung bei Erstsicht, Stufenwechsel und im Positionsintervall, `ContactLost` beim Verlassen der Sicht. Kontaktnummern C1, C2 … bleiben pro Gruppe gleich.
+- Funk: jede Trupp-Meldung hat `tick` (gesendet/gesehen) und `received`. Laufzeit zufällig, Warteschlange ohne Überholen. Befehle kommen sofort an.
+- RNG-Streams pro Zweck (Marsch, Funk, Sichtung). M1/M2-Determinismustests unverändert grün.
+- `PlayerPicture.contacts`: Intel (INF1 …) und Sichtungen (C1 …), nie zusammengeführt. Mit Quelle, Verlässlichkeit, Unsicherheitsradius, gesehen, empfangen, verloren.
+- Wahrheitsabgleich: `cargo run -p sim --features truth-dump --example run -- 42 --truth`. `src-tauri` schaltet das Feature nie ein.
+- UI: Kontakte mit Symbol + Farbe (rot ◆ gefüllt = bestätigt, rot ◇ = wahrscheinlich, gelb ? = unklar, gestrichelt = verloren), Unsicherheitskreis, Verblassen (ab 30 s, 30 % bei 3 min), Klick zeigt Details. Funkprotokoll: Briefing-Block, Empfangszeit plus „seen …“.
+- Tests: 61 (sim: 53 Unit + 5 Determinismus; Brücke: 3). Clippy (auch `--all-features`), Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
+- Nächster Schritt: M4 (Planungsphase und eine komplette Mission).

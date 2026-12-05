@@ -5,6 +5,7 @@
 
 mod command;
 mod geom;
+mod intel;
 mod mission;
 mod picture;
 mod report;
@@ -13,7 +14,8 @@ mod world;
 
 pub use command::{Command, CommandKind, ScheduledCommand};
 pub use geom::{Pos, Tick, Waypoint};
-pub use mission::{Mission, Point, SquadSpec, WaypointSpec};
-pub use picture::{Briefing, PlayerPicture, PositionFix, RadioEntry, ReportedStatus};
+pub use intel::{Reliability, Source};
+pub use mission::{DelaySpec, EnemySpec, IntelSpec, Mission, Point, SquadSpec, WaypointSpec};
+pub use picture::{Briefing, ContactEntry, PlayerPicture, PositionFix, RadioEntry, ReportedStatus};
 pub use report::{Report, ReportKind};
 pub use sim::Simulation;

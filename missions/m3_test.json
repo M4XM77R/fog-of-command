@@ -1,0 +1,42 @@
+{
+  "name": "M3 test recon",
+  "squad": {
+    "callsign": "Eagle",
+    "start": { "x_m": 0, "y_m": 0 },
+    "speed_mm_per_s": 1400,
+    "speed_jitter_mm_per_s": 300,
+    "spot_range_m": 50
+  },
+  "route": [
+    { "name": "Ridge", "x_m": 60, "y_m": 20 },
+    { "name": "Barn", "x_m": 120, "y_m": 60 },
+    { "name": "Well", "x_m": 60, "y_m": 110 }
+  ],
+  "position_report_interval_s": 10,
+  "radio_delay_s": { "min": 2, "max": 8 },
+  "enemies": [
+    { "id": "farm-guards", "strength": 3, "start": { "x_m": 150, "y_m": 75 } },
+    { "id": "checkpoint", "strength": 2, "start": { "x_m": 25, "y_m": 120 } },
+    {
+      "id": "patrol",
+      "strength": 2,
+      "start": { "x_m": 95, "y_m": -15 },
+      "patrol": [{ "x_m": 95, "y_m": 40 }],
+      "speed_mm_per_s": 800
+    }
+  ],
+  "intel": [
+    {
+      "pos": { "x_m": 150, "y_m": 75 },
+      "strength": 3,
+      "reliability": "probable",
+      "observed_s": -1800
+    },
+    {
+      "pos": { "x_m": 100, "y_m": 135 },
+      "strength": 2,
+      "reliability": "probable",
+      "observed_s": -600
+    }
+  ]
+}

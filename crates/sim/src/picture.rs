@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::command::{Command, CommandKind};
 use crate::geom::{Pos, Tick, Waypoint};
+use crate::intel::{Reliability, Source};
 use crate::mission::Mission;
 use crate::report::{Report, ReportKind};
 
@@ -17,6 +18,8 @@ pub struct Briefing {
     pub route: Vec<Waypoint>,
     /// Expected time between two position reports. `Tick(0)`: none.
     pub position_report_interval: Tick,
+    /// What the informant said about the enemy. May be wrong.
+    pub intel: Vec<ContactEntry>,
 }
 
 impl Briefing {
@@ -27,8 +30,47 @@ impl Briefing {
             start: mission.squad.start.to_pos(),
             route: mission.route(),
             position_report_interval: mission.position_report_interval(),
+            intel: mission
+                .intel
+                .iter()
+                .enumerate()
+                .map(|(i, spec)| ContactEntry {
+                    id: format!("INF{}", i + 1),
+                    source: Source::Informant,
+                    pos: spec.pos.to_pos(),
+                    strength: spec.strength,
+                    reliability: spec.reliability,
+                    uncertainty: spec.reliability.max_position_error(),
+                    observed: spec.observed_s * Tick::PER_SECOND as i64,
+                    received: Tick(0),
+                    lost: None,
+                })
+                .collect(),
         }
     }
+}
+
+/// One enemy contact on the player's map, with where it came from and how old it is.
+///
+/// Entries are never merged: whether the informant's `INF1` and the squad's `C1`
+/// are the same group is for the player to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ContactEntry {
+    /// Label on the map: `INF1`, `INF2`, ... for intel, `C1`, `C2`, ... for sightings.
+    pub id: String,
+    pub source: Source,
+    pub pos: Pos,
+    /// `None`: strength unknown.
+    pub strength: Option<u32>,
+    pub reliability: Reliability,
+    /// How far off `pos` may be, in mm (follows from `reliability`).
+    pub uncertainty: i64,
+    /// When it was seen, in ticks from mission start. Negative: before the mission.
+    pub observed: i64,
+    /// When Control learned about it. `Tick(0)` for briefing intel.
+    pub received: Tick,
+    /// Set when the squad reported the group out of sight: the tick it was lost.
+    pub lost: Option<Tick>,
 }
 
 /// A position as reported by the squad, with the tick of the report.
@@ -69,6 +111,8 @@ pub struct PlayerPicture {
     #[serde(skip)]
     route_complete: bool,
     status: ReportedStatus,
+    /// Briefing intel first, then the squad's contacts in the order first reported.
+    contacts: Vec<ContactEntry>,
     /// Sent separately to the UI, it grows during the whole mission.
     #[serde(skip)]
     radio_log: Vec<RadioEntry>,
@@ -76,6 +120,7 @@ pub struct PlayerPicture {
 
 impl PlayerPicture {
     pub fn new(briefing: Briefing) -> Self {
+        let contacts = briefing.intel.clone();
         Self {
             ordered_route: briefing.route.clone(),
             remaining_route: briefing.route.clone(),
@@ -85,6 +130,7 @@ impl PlayerPicture {
             halted: false,
             route_complete: false,
             status: ReportedStatus::Moving,
+            contacts,
             radio_log: Vec::new(),
         }
     }
@@ -120,6 +166,36 @@ impl PlayerPicture {
             ReportKind::Acknowledged(CommandKind::SetRoute) => self.route_complete = false,
             ReportKind::Acknowledged(CommandKind::Halt) => self.halted = true,
             ReportKind::Acknowledged(CommandKind::Resume) => self.halted = false,
+            ReportKind::Contact {
+                contact,
+                pos,
+                strength,
+                reliability,
+            } => {
+                let entry = ContactEntry {
+                    id: format!("C{contact}"),
+                    source: Source::Squad {
+                        callsign: self.briefing.callsign.clone(),
+                    },
+                    pos: *pos,
+                    strength: *strength,
+                    reliability: *reliability,
+                    uncertainty: reliability.max_position_error(),
+                    observed: report.tick.0 as i64,
+                    received: report.received,
+                    lost: None,
+                };
+                match self.contacts.iter_mut().find(|c| c.id == entry.id) {
+                    Some(existing) => *existing = entry,
+                    None => self.contacts.push(entry),
+                }
+            }
+            ReportKind::ContactLost { contact } => {
+                let id = format!("C{contact}");
+                if let Some(entry) = self.contacts.iter_mut().find(|c| c.id == id) {
+                    entry.lost = Some(report.tick);
+                }
+            }
         }
         self.status = if self.halted {
             ReportedStatus::Halted
@@ -166,6 +242,11 @@ impl PlayerPicture {
         self.status
     }
 
+    /// Every enemy contact the player knows of: briefing intel, then sightings.
+    pub fn contacts(&self) -> &[ContactEntry] {
+        &self.contacts
+    }
+
     /// Every order sent and report received so far, in order.
     pub fn radio_log(&self) -> &[RadioEntry] {
         &self.radio_log
@@ -186,14 +267,82 @@ mod tests {
                 pos: Pos::new(5000, 0),
             }],
             position_report_interval: Tick(50),
+            intel: vec![ContactEntry {
+                id: "INF1".into(),
+                source: Source::Informant,
+                pos: Pos::new(9000, 9000),
+                strength: Some(3),
+                reliability: Reliability::Probable,
+                uncertainty: 10_000,
+                observed: -600,
+                received: Tick(0),
+                lost: None,
+            }],
         })
     }
 
     fn report(tick: u64, kind: ReportKind) -> Report {
         Report {
             tick: Tick(tick),
+            received: Tick(tick),
             kind,
         }
+    }
+
+    fn contact(n: u32, x: i64, reliability: Reliability) -> ReportKind {
+        ReportKind::Contact {
+            contact: n,
+            pos: Pos::new(x, 0),
+            strength: None,
+            reliability,
+        }
+    }
+
+    #[test]
+    fn briefing_intel_is_known_from_the_start() {
+        let p = picture();
+        assert_eq!(p.contacts(), p.briefing().intel.as_slice());
+    }
+
+    #[test]
+    fn contact_reports_add_and_update_entries_without_touching_intel() {
+        let mut p = picture();
+        let mut late = report(40, contact(1, 7000, Reliability::Unclear));
+        late.received = Tick(95);
+        p.apply(&late);
+        assert_eq!(p.contacts().len(), 2);
+        let c1 = &p.contacts()[1];
+        assert_eq!(c1.id, "C1");
+        assert_eq!(
+            c1.source,
+            Source::Squad {
+                callsign: "Eagle".into()
+            }
+        );
+        assert_eq!((c1.observed, c1.received), (40, Tick(95)));
+
+        p.apply(&report(100, contact(1, 6000, Reliability::Confirmed)));
+        p.apply(&report(101, contact(2, 1000, Reliability::Probable)));
+        let ids: Vec<&str> = p.contacts().iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["INF1", "C1", "C2"]);
+        assert_eq!(p.contacts()[1].pos, Pos::new(6000, 0));
+        assert_eq!(p.contacts()[1].reliability, Reliability::Confirmed);
+        assert_eq!(
+            p.contacts()[0],
+            p.briefing().intel[0],
+            "intel stays as told"
+        );
+    }
+
+    #[test]
+    fn lost_contacts_keep_their_last_known_position() {
+        let mut p = picture();
+        p.apply(&report(10, contact(1, 7000, Reliability::Probable)));
+        p.apply(&report(30, ReportKind::ContactLost { contact: 1 }));
+        let c1 = &p.contacts()[1];
+        assert_eq!((c1.pos, c1.lost), (Pos::new(7000, 0), Some(Tick(30))));
+        p.apply(&report(50, contact(1, 8000, Reliability::Probable)));
+        assert_eq!(p.contacts()[1].lost, None, "seen again");
     }
 
     #[test]
@@ -271,14 +420,22 @@ mod tests {
                 pos: Pos::new(5000, 0),
             },
         ));
+        p.apply(&report(60, contact(1, 7000, Reliability::Unclear)));
+        p.apply(&report(70, ReportKind::ContactLost { contact: 1 }));
         assert_eq!(
             serde_json::to_string(&p).unwrap(),
             concat!(
                 r#"{"briefing":{"mission":"t","callsign":"Eagle","start":{"x":0,"y":0},"#,
-                r#""route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"position_report_interval":50},"#,
+                r#""route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"position_report_interval":50,"#,
+                r#""intel":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"#,
+                r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null}]},"#,
                 r#""ordered_route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"remaining_route":[],"#,
                 r#""last_position":{"tick":50,"pos":{"x":5000,"y":0}},"reached":["Blue"],"#,
-                r#""status":"moving"}"#
+                r#""status":"moving","contacts":[{"id":"INF1","source":{"type":"informant"},"#,
+                r#""pos":{"x":9000,"y":9000},"strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"#,
+                r#""received":0,"lost":null},{"id":"C1","source":{"type":"squad","callsign":"Eagle"},"#,
+                r#""pos":{"x":7000,"y":0},"strength":null,"reliability":"unclear","uncertainty":25000,"observed":60,"#,
+                r#""received":60,"lost":70}]}"#
             )
         );
 
@@ -290,14 +447,28 @@ mod tests {
             RadioEntry::Report(report(4, ReportKind::Acknowledged(CommandKind::Halt))),
             RadioEntry::Report(report(5, ReportKind::Position(Pos::new(1, -2)))),
             RadioEntry::Report(report(6, ReportKind::RouteComplete)),
+            RadioEntry::Report(Report {
+                tick: Tick(7),
+                received: Tick(40),
+                kind: ReportKind::Contact {
+                    contact: 2,
+                    pos: Pos::new(3, 4),
+                    strength: Some(2),
+                    reliability: Reliability::Confirmed,
+                },
+            }),
+            RadioEntry::Report(report(8, ReportKind::ContactLost { contact: 2 })),
         ];
         assert_eq!(
             serde_json::to_string(&entries).unwrap(),
             concat!(
                 r#"[{"type":"order","tick":3,"command":{"type":"halt"}},"#,
-                r#"{"type":"report","tick":4,"kind":{"type":"acknowledged","data":"halt"}},"#,
-                r#"{"type":"report","tick":5,"kind":{"type":"position","data":{"x":1,"y":-2}}},"#,
-                r#"{"type":"report","tick":6,"kind":{"type":"route_complete"}}]"#
+                r#"{"type":"report","tick":4,"received":4,"kind":{"type":"acknowledged","data":"halt"}},"#,
+                r#"{"type":"report","tick":5,"received":5,"kind":{"type":"position","data":{"x":1,"y":-2}}},"#,
+                r#"{"type":"report","tick":6,"received":6,"kind":{"type":"route_complete"}},"#,
+                r#"{"type":"report","tick":7,"received":40,"kind":{"type":"contact","data":{"contact":2,"#,
+                r#""pos":{"x":3,"y":4},"strength":2,"reliability":"confirmed"}}},"#,
+                r#"{"type":"report","tick":8,"received":8,"kind":{"type":"contact_lost","data":{"contact":2}}}]"#
             )
         );
     }

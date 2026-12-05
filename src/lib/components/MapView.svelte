@@ -1,9 +1,11 @@
 <script lang="ts">
-  // Shows only the player's picture: briefed and ordered routes, and the squad
-  // at its last *reported* position. The true position never reaches the UI.
-  import { age, metres } from "../format";
+  // Shows only the player's picture: briefed and ordered routes, the squad at its
+  // last *reported* position and enemy contacts as reported, with their age.
+  // The truth never reaches the UI.
+  import { age, fade, metres } from "../format";
   import { t } from "../i18n";
   import type { PlayerPicture, Pos, Tick } from "../types";
+  import ContactInfo from "./ContactInfo.svelte";
 
   let {
     picture,
@@ -13,8 +15,12 @@
 
   const MARGIN_M = 20;
   const GRID_M = 10;
+  /** Extra room on the right, as a share of the map size. */
+  const LABEL_ROOM = 0.06;
 
   let svg: SVGSVGElement | undefined = $state();
+  let selectedId = $state<string | null>(null);
+  const selected = $derived(picture.contacts.find((c) => c.id === selectedId) ?? null);
 
   const fix = $derived(picture.last_position);
   const squadPos = $derived(fix?.pos ?? picture.briefing.start);
@@ -26,12 +32,17 @@
       squadPos,
       ...picture.briefing.route.map((w) => w.pos),
       ...picture.ordered_route.map((w) => w.pos),
+      ...picture.contacts.map((c) => c.pos),
     ];
     const xs = points.map((p) => metres(p.x));
     const ys = points.map((p) => metres(p.y));
+    const minX = Math.min(...xs) - MARGIN_M;
+    const maxX = Math.max(...xs) + MARGIN_M;
+    // Labels sit right of their symbol: leave room for them.
+    const labelRoom = (Math.max(...ys) - Math.min(...ys) + maxX - minX) * LABEL_ROOM;
     return {
-      minX: Math.min(...xs) - MARGIN_M,
-      maxX: Math.max(...xs) + MARGIN_M,
+      minX,
+      maxX: maxX + labelRoom,
       minY: Math.min(...ys) - MARGIN_M,
       maxY: Math.max(...ys) + MARGIN_M,
     };
@@ -102,6 +113,38 @@
       </g>
     {/each}
 
+    {#each picture.contacts as c (c.id)}
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <g
+        class="contact {c.reliability}"
+        class:lost={c.lost !== null}
+        class:informant={c.source.type === "informant"}
+        class:selected={c.id === selectedId}
+        opacity={fade(time - c.observed)}
+        transform="translate({sx(c.pos)} {sy(c.pos)})"
+        role="button"
+        tabindex="-1"
+        aria-label={c.id}
+        onclick={(event) => {
+          event.stopPropagation();
+          selectedId = c.id;
+        }}
+      >
+        {#if c.uncertainty > 0}
+          <circle class="area" r={metres(c.uncertainty)} />
+        {/if}
+        {#if c.reliability === "unclear"}
+          <circle class="mark" r={u * 1.1} />
+          <text class="q" y={u * 0.5} font-size={u * 1.5} text-anchor="middle">?</text>
+        {:else}
+          <path class="mark" d="M0 {-u * 1.3} L{u * 1.3} 0 L0 {u * 1.3} L{-u * 1.3} 0 Z" />
+        {/if}
+        <text class="label" x={u * 1.8} y={u * 0.4} font-size={u * 1.1}>
+          {t("map.contact_label", { id: c.id, age: age(time - c.observed) })}
+        </text>
+      </g>
+    {/each}
+
     {#if mapPoint}
       <g class="mark" transform="translate({sx(mapPoint)} {sy(mapPoint)})">
         <line x1={-u} x2={u} y1="0" y2="0" />
@@ -119,6 +162,9 @@
     </g>
   </svg>
   <p class="hint">{t("map.click_hint")}</p>
+  {#if selected}
+    <ContactInfo contact={selected} {time} onclose={() => (selectedId = null)} />
+  {/if}
 </section>
 
 <style>
@@ -192,6 +238,43 @@
   }
   .squad .label {
     fill: var(--own);
+  }
+  .contact {
+    cursor: pointer;
+    --c: var(--enemy);
+  }
+  .contact.unclear {
+    --c: var(--unknown);
+  }
+  .contact .area {
+    fill: color-mix(in srgb, var(--c) 6%, transparent);
+    stroke: var(--c);
+    stroke-width: 1;
+    stroke-dasharray: 2 3;
+  }
+  .contact .mark {
+    fill: var(--bg);
+    stroke: var(--c);
+    stroke-width: 2;
+  }
+  .contact.confirmed .mark {
+    fill: var(--c);
+  }
+  .contact.lost .mark {
+    stroke-dasharray: 3 2;
+  }
+  .contact.selected .mark {
+    stroke: var(--text);
+  }
+  .contact .q {
+    fill: var(--c);
+    font-weight: 700;
+  }
+  .contact .label {
+    fill: var(--c);
+  }
+  .contact.informant .label {
+    font-style: italic;
   }
   .hint {
     position: absolute;

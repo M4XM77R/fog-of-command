@@ -39,7 +39,11 @@
       <SquadList picture={game.picture} time={game.time} bind:selected={squadSelected} />
     </aside>
     <main><MapView picture={game.picture} time={game.time} bind:mapPoint /></main>
-    <aside class="radio"><RadioLog callsign={game.picture.briefing.callsign} entries={game.radioLog} /></aside>
+    <aside class="radio"><RadioLog
+        callsign={game.picture.briefing.callsign}
+        intel={game.picture.briefing.intel}
+        entries={game.radioLog}
+      /></aside>
     <footer>
       <CommandBar picture={game.picture} {squadSelected} bind:mapPoint />
     </footer>

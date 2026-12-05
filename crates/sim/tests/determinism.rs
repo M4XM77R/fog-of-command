@@ -1,9 +1,11 @@
 //! The same seed and commands give the same course of events (M1), also when
-//! commands are given live while the simulation runs (M2).
+//! commands are given live while the simulation runs (M2), and with enemies,
+//! sightings and radio delay (M3).
 
 use sim::{Command, Mission, Pos, Report, ScheduledCommand, Simulation, Tick, Waypoint};
 
 const M1_TEST: &str = include_str!("../../../missions/m1_test.json");
+const M3_TEST: &str = include_str!("../../../missions/m3_test.json");
 
 fn script() -> Vec<ScheduledCommand> {
     vec![
@@ -77,4 +79,36 @@ fn live_commands_replay_identically_from_the_command_log() {
     let mut replay = Simulation::new(&mission, 7, live.command_log().to_vec());
     assert_eq!(replay.run_until(Tick::from_secs(120)), reports);
     assert_eq!(replay.picture(), live.picture());
+}
+
+#[test]
+fn m3_mission_replays_identically_with_sightings_and_delay() {
+    let mission = Mission::from_json(M3_TEST).expect("valid mission");
+    let mut live = Simulation::new(&mission, 42, vec![]);
+    let mut reports = Vec::new();
+    while live.tick() <= Tick::from_secs(240) {
+        match live.tick().0 {
+            300 => live.issue(Command::Halt),
+            420 => live.issue(Command::Resume),
+            _ => {}
+        }
+        reports.extend(live.step());
+    }
+    assert!(
+        reports
+            .iter()
+            .any(|r| matches!(r.kind, sim::ReportKind::Contact { .. })),
+        "the test mission should produce sightings"
+    );
+    assert!(
+        reports.iter().any(|r| r.received > r.tick),
+        "and delayed reports"
+    );
+
+    let mut replay = Simulation::new(&mission, 42, live.command_log().to_vec());
+    assert_eq!(replay.run_until(Tick::from_secs(240)), reports);
+    assert_eq!(replay.picture(), live.picture());
+
+    let mut other_seed = Simulation::new(&mission, 43, live.command_log().to_vec());
+    assert_ne!(other_seed.run_until(Tick::from_secs(240)), reports);
 }

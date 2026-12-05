@@ -10,3 +10,8 @@ Ideen außerhalb des aktuellen Meilensteins. Nicht bauen, nur sammeln.
 - Kartenausschnitt springt, wenn eine neue Route den Rahmen erweitert. Später: Zoom und Verschieben.
 - Mehrere Wegpunkte in einem Befehl (Route mit Shift-Klick bauen).
 - Rufname der Zentrale ("Control") kommt aus der Sprachdatei, könnte Missionsdatum werden.
+- Verwechslungen: Trupp hält zwei Gruppen für eine oder vergibt nach Sichtverlust eine neue Nummer (passt zu Stress, M5).
+- Kontaktmeldungen im Positionsintervall füllen das Funkprotokoll. Mit Kanalbelegung (Funkdisziplin) seltener oder nur bei Änderung melden.
+- Spieler kann Kontakte selbst verknüpfen („INF2 = C3“) oder als erledigt markieren.
+- Gegner, die den Trupp bemerken und reagieren (M4/M5).
+- Sichtlinien und Gelände statt reiner Entfernung.

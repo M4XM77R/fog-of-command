@@ -47,5 +47,36 @@
   "cmd.advance": "Advance",
   "cmd.pick_place": "Pick a waypoint or click the map",
   "cmd.map_point": "{name} (map)",
-  "cmd.point": "Point {n}"
+  "cmd.point": "Point {n}",
+
+  "report.contact": "Contact {id}, {strength} at {pos}, {reliability}.",
+  "report.contact_lost": "Lost contact {id}.",
+  "report.seen_at": "seen {time}",
+
+  "radio.informant": "Informant",
+  "radio.briefing": "Briefing",
+
+  "strength.known": "{n} hostiles",
+  "strength.one": "1 hostile",
+  "strength.unknown": "hostiles, number unknown",
+
+  "reliability.confirmed": "confirmed",
+  "reliability.probable": "probable",
+  "reliability.unclear": "unclear",
+
+  "source.informant": "Informant",
+  "source.squad": "{callsign} (sighting)",
+
+  "contact.title": "Contact {id}",
+  "contact.source": "Source",
+  "contact.strength": "Strength",
+  "contact.reliability": "Reliability",
+  "contact.position": "Position",
+  "contact.seen": "Seen",
+  "contact.seen_value": "{time} ({age} ago)",
+  "contact.received": "Received",
+  "contact.lost": "Out of sight since {time}",
+  "contact.close": "Close",
+
+  "map.contact_label": "{id} · {age}"
 }

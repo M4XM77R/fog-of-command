@@ -113,10 +113,18 @@ mod tests {
                 },
                 RadioEntry::Report(Report {
                     tick: Tick(1),
+                    received: Tick(1),
                     kind: ReportKind::Acknowledged(CommandKind::Halt)
                 }),
             ]
         );
         assert_eq!(s.view().radio_log, update.entries);
+    }
+
+    #[test]
+    fn default_mission_loads_with_briefing_intel() {
+        let mission = Mission::from_json(super::super::DEFAULT_MISSION).unwrap();
+        let view = Session::new(&mission, 42).view();
+        assert!(!view.picture.contacts().is_empty());
     }
 }

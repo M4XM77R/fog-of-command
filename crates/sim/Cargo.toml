@@ -12,3 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Seedable RNG whose output is stable across platforms and versions (rule 2).
 rand_chacha = "0.9"
+
+[features]
+# Lets the terminal runner print the truth next to the player's picture
+# (`--truth`). The app (`src-tauri`) must never enable it: rule 1.
+truth-dump = []

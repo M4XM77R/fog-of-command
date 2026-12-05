@@ -32,7 +32,9 @@ Nach dem Anlegen des Projekts hier eintragen und aktuell halten.
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-cargo run -p sim --example run -- <seed>   # Terminal-Runner (M1), z. B. Seed 42
+cargo run -p sim --example run -- <seed> [mission.json]   # Terminal-Runner, z. B. Seed 42
+cargo run -p sim --features truth-dump --example run -- 42 --truth   # plus Wahrheit vs. Lagebild
+cargo clippy -p sim --all-targets --all-features -- -D warnings   # prüft auch truth-dump
 npm install                                # einmalig, nach Änderungen an package.json
 npm run check                              # svelte-check, Warnungen zählen als Fehler
 npm run tauri dev                          # Fenster; optional FOG_SEED=7, FOG_MISSION=<pfad.json>
