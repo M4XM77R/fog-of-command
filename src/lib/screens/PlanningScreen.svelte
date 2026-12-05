@@ -13,7 +13,7 @@
   const plan = $derived(game.plan as Plan);
 
   type Target = "route" | "fallback" | Codeword;
-  type Kind = "none" | "halt" | "resume" | "advance" | "secure";
+  type Kind = "none" | "halt" | "resume" | "advance" | "secure" | "report";
 
   /** A click this close to a building or the pickup point snaps to it (mm). */
   const SNAP = 12_000;

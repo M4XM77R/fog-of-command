@@ -13,6 +13,7 @@
   import BriefingScreen from "./lib/screens/BriefingScreen.svelte";
   import DebriefScreen from "./lib/screens/DebriefScreen.svelte";
   import type { Pos } from "./lib/types";
+  import { wake } from "./lib/sound";
 
   /** Points the player marked on the map, offered as a route in the order bar. */
   let mapPoints = $state<Pos[]>([]);
@@ -31,8 +32,13 @@
   });
 
   function onKeydown(event: KeyboardEvent) {
-    if (game.phase !== "running" || !game.picture) return;
+    wake();
     if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
+    if (event.key === "m" || event.key === "M") {
+      game.toggleMute();
+      return;
+    }
+    if (game.phase !== "running" || !game.picture) return;
     if (event.key === " ") {
       event.preventDefault();
       void game.togglePause();
@@ -51,7 +57,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onpointerdown={wake} />
 
 {#if !game.ready || !game.briefing || !game.plan || !game.menu}
   <p class="connecting mono">{t("app.connecting")}</p>

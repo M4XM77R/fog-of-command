@@ -42,6 +42,8 @@ pub enum Action {
     /// Go into the named building and look for the objective. Squads only,
     /// and only when they stand at the building.
     Secure(String),
+    /// Report position and state (a sitrep). Costs airtime both ways.
+    Report,
 }
 
 /// The type of an action without its payload, used in acknowledgements.
@@ -52,6 +54,7 @@ pub enum ActionKind {
     Resume,
     SetRoute,
     Secure,
+    Report,
 }
 
 impl Action {
@@ -61,6 +64,7 @@ impl Action {
             Action::Resume => ActionKind::Resume,
             Action::SetRoute(_) => ActionKind::SetRoute,
             Action::Secure(_) => ActionKind::Secure,
+            Action::Report => ActionKind::Report,
         }
     }
 }
@@ -81,6 +85,9 @@ pub enum Command {
     },
     /// A code word for all units.
     Codeword { word: Codeword },
+    /// Takes back a call that still waits for the channel. `call` counts Control's
+    /// calls from 0 in the order they were given (see `PlayerPicture::outbox`).
+    Withdraw { call: u32 },
 }
 
 impl Command {

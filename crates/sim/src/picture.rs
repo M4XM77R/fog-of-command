@@ -8,7 +8,12 @@ use crate::geom::{Pos, Tick, Waypoint};
 use crate::intel::{Reliability, Source};
 use crate::mission::{AreaSpec, IntelClaim, Mission, ReconSpec};
 use crate::plan::{ContactRule, Pace, Plan};
-use crate::report::{Report, ReportKind};
+use crate::radio::Speaker;
+use crate::report::{Gap, Report, ReportKind};
+
+/// Without an acknowledgement this long after an order went out, Control
+/// counts it as not received.
+pub const ACK_TIMEOUT: Tick = Tick::from_secs(20);
 
 /// What kind of unit a callsign belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,18 +49,43 @@ pub struct PhaseLine {
     pub to: Pos,
 }
 
+/// How a squad copes with stress (from the mission's `stress_factor_pct`).
+/// The player knows their own people.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Experience {
+    Veteran,
+    Regular,
+    Green,
+}
+
+impl Experience {
+    fn of(stress_factor_pct: u32) -> Self {
+        match stress_factor_pct {
+            0..=99 => Experience::Veteran,
+            100 => Experience::Regular,
+            _ => Experience::Green,
+        }
+    }
+}
+
 /// A unit the player commands, as briefed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnitBrief {
     pub callsign: String,
     pub kind: UnitKind,
     pub start: Pos,
+    /// Squads only.
+    pub experience: Option<Experience>,
     /// Briefed marching speed in mm per tick (the player knows how fast their units go).
     #[serde(skip)]
     pub speed: i64,
     /// How much the speed may vary, in mm per tick.
     #[serde(skip)]
     pub jitter: i64,
+    /// How far the unit can see, in mm (briefed).
+    #[serde(skip)]
+    pub spot_range: i64,
 }
 
 /// An informant tip about where the objective is held. May be wrong.
@@ -90,6 +120,10 @@ pub struct Briefing {
     pub objective_tips: Vec<ObjectiveTip>,
     /// Bought drone flight time.
     pub drone_time: Tick,
+    /// One shared channel: calls take airtime and wait their turn.
+    pub radio_net: bool,
+    /// Known places without radio contact.
+    pub dead_zones: Vec<Area>,
 }
 
 impl Briefing {
@@ -101,8 +135,10 @@ impl Briefing {
                 callsign: s.callsign.clone(),
                 kind: UnitKind::Squad,
                 start: s.start.to_pos(),
+                experience: Some(Experience::of(s.stress_factor_pct)),
                 speed: per_tick(s.speed_mm_per_s),
                 jitter: per_tick(s.speed_jitter_mm_per_s),
+                spot_range: s.spot_range_m.max(0) * 1000,
             })
             .collect();
         if let Some(d) = mission
@@ -114,8 +150,10 @@ impl Briefing {
                 callsign: d.callsign.clone(),
                 kind: UnitKind::Drone,
                 start: d.base.to_pos(),
+                experience: None,
                 speed: per_tick(d.speed_mm_per_s),
                 jitter: 0,
+                spot_range: d.spot_range_m.max(0) * 1000,
             });
         }
         if let Some((post, site)) = mission
@@ -127,8 +165,10 @@ impl Briefing {
                 callsign: post.callsign.clone(),
                 kind: UnitKind::Post,
                 start: site.to_waypoint().pos,
+                experience: None,
                 speed: 0,
                 jitter: 0,
+                spot_range: post.spot_range_m.max(0) * 1000,
             });
         }
         let mut intel = Vec::new();
@@ -187,6 +227,12 @@ impl Briefing {
             intel,
             objective_tips,
             drone_time: plan.drone_time(mission),
+            radio_net: mission.radio.is_some(),
+            dead_zones: mission
+                .radio
+                .iter()
+                .flat_map(|r| r.dead_zones.iter().map(Area::from_spec))
+                .collect(),
         }
     }
 }
@@ -324,6 +370,42 @@ pub enum ReportedStatus {
     Observing,
 }
 
+/// What became of Control's last call to a unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderState {
+    /// Waiting for the channel.
+    Waiting,
+    /// Sent, no answer yet.
+    Sent,
+    Acknowledged,
+    /// The unit could not make it out.
+    SayAgain,
+    /// The unit wants it sent again before acting (low trust).
+    Confirm,
+    /// No answer within `ACK_TIMEOUT`.
+    NoAck,
+    Withdrawn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OrderStatus {
+    pub call: u32,
+    pub command: Command,
+    pub queued: Tick,
+    pub sent: Option<Tick>,
+    pub state: OrderState,
+}
+
+/// The channel as Control hears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ChannelView {
+    /// Who is talking, and until when.
+    pub on_air: Option<(Speaker, Tick)>,
+    /// Control's own calls waiting for the channel, in order.
+    pub outbox: Vec<u32>,
+}
+
 /// One unit as the player sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UnitPicture {
@@ -348,6 +430,8 @@ pub struct UnitPicture {
     pub launched: Option<Tick>,
     /// Dead-reckoned position, updated every tick.
     pub estimate: Estimate,
+    /// Control's last call to this unit and what became of it.
+    pub last_order: Option<OrderStatus>,
     #[serde(skip)]
     halted: bool,
     #[serde(skip)]
@@ -364,7 +448,17 @@ pub struct UnitPicture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RadioEntry {
-    Order { tick: Tick, command: Command },
+    /// Control gave a call (it goes on air when the channel is free).
+    Order {
+        tick: Tick,
+        call: u32,
+        command: Command,
+    },
+    /// Control took a waiting call back.
+    Withdrawn {
+        tick: Tick,
+        call: u32,
+    },
     Report(Report),
 }
 
@@ -377,6 +471,7 @@ pub struct PlayerPicture {
     buildings: Vec<BuildingEntry>,
     /// A squad reported the objective secured.
     objective_secured: bool,
+    channel: ChannelView,
     /// Sent separately to the UI, it grows during the whole mission.
     #[serde(skip)]
     radio_log: Vec<RadioEntry>,
@@ -415,6 +510,7 @@ impl PlayerPicture {
                         pos: u.start,
                         radius: 0,
                     },
+                    last_order: None,
                     halted: false,
                     securing: false,
                     airborne: false,
@@ -436,6 +532,7 @@ impl PlayerPicture {
             briefing,
             units,
             objective_secured: false,
+            channel: ChannelView::default(),
             radio_log: Vec::new(),
         };
         for u in &mut picture.units {
@@ -448,8 +545,34 @@ impl PlayerPicture {
         self.units.iter_mut().find(|u| u.callsign == callsign)
     }
 
-    /// Records an order the player sent. The player knows their own orders.
-    pub fn note_order(&mut self, tick: Tick, command: &Command) {
+    /// Records a call the player gave. The player knows their own orders.
+    pub fn note_order(&mut self, tick: Tick, call: u32, command: &Command) {
+        let status = OrderStatus {
+            call,
+            command: command.clone(),
+            queued: tick,
+            sent: None,
+            state: OrderState::Waiting,
+        };
+        match command {
+            Command::Order { to, .. } => {
+                if let Some(unit) = self.unit_mut(to) {
+                    unit.last_order = Some(status);
+                }
+            }
+            Command::Codeword { word } => {
+                // Control expects an answer from every unit with an order for the
+                // word, and from all squads for Abort.
+                let concerned = |u: &UnitPicture| {
+                    (*word == Codeword::Abort && u.kind == UnitKind::Squad)
+                        || u.waiting.iter().any(|o| o.codeword == *word)
+                };
+                for unit in self.units.iter_mut().filter(|u| concerned(u)) {
+                    unit.last_order = Some(status.clone());
+                }
+            }
+            Command::Withdraw { .. } => {}
+        }
         if let Command::Order { to, action, on } = command {
             if let Some(unit) = self.unit_mut(to) {
                 match (on, action) {
@@ -469,10 +592,41 @@ impl PlayerPicture {
         }
         self.radio_log.push(RadioEntry::Order {
             tick,
+            call,
             command: command.clone(),
         });
     }
 
+    /// Control's call went out over the air.
+    pub fn note_sent(&mut self, tick: Tick, call: u32) {
+        for unit in &mut self.units {
+            if let Some(o) = unit.last_order.as_mut().filter(|o| o.call == call) {
+                o.sent = Some(tick);
+                o.state = OrderState::Sent;
+            }
+        }
+    }
+
+    /// Control took a waiting call back.
+    pub fn note_withdrawn(&mut self, tick: Tick, call: u32) {
+        for unit in &mut self.units {
+            if let Some(o) = unit.last_order.as_mut().filter(|o| o.call == call) {
+                o.state = OrderState::Withdrawn;
+            }
+        }
+        self.radio_log.push(RadioEntry::Withdrawn { tick, call });
+    }
+
+    pub(crate) fn set_channel(&mut self, channel: ChannelView) {
+        self.channel = channel;
+    }
+
+    pub fn channel(&self) -> &ChannelView {
+        &self.channel
+    }
+
+    /// Takes in a report. Parts lost to interference (`Report::gaps`) are left out:
+    /// a contact without position is put near the sender, as far as it can see.
     pub fn apply(&mut self, report: &Report) {
         let exfil = self.briefing.exfil.as_ref().map(|e| Waypoint {
             name: e.name.clone(),
@@ -481,6 +635,12 @@ impl PlayerPicture {
         let source = Source::Unit {
             callsign: report.from.clone(),
         };
+        let sender = self
+            .units
+            .iter()
+            .zip(&self.briefing.units)
+            .find(|(u, _)| u.callsign == report.from)
+            .map(|(u, b)| (u.estimate, b.spot_range));
         match &report.kind {
             ReportKind::Contact {
                 contact,
@@ -488,19 +648,29 @@ impl PlayerPicture {
                 strength,
                 reliability,
             } => {
+                let id = format!("C{contact}");
+                let existing = self.contacts.iter().position(|c| c.id == id);
+                let (pos, uncertainty) = match (report.missing(Gap::Position), existing, sender) {
+                    (false, _, _) => (*pos, reliability.max_position_error()),
+                    (true, Some(i), _) => (self.contacts[i].pos, self.contacts[i].uncertainty),
+                    (true, None, Some((estimate, range))) => {
+                        (estimate.pos, estimate.radius + range)
+                    }
+                    (true, None, None) => (*pos, i64::MAX / 4),
+                };
                 let entry = ContactEntry {
-                    id: format!("C{contact}"),
+                    id,
                     source,
-                    pos: *pos,
+                    pos,
                     strength: *strength,
                     reliability: *reliability,
-                    uncertainty: reliability.max_position_error(),
+                    uncertainty,
                     observed: report.tick.0 as i64,
                     received: report.received,
                     lost: None,
                 };
-                match self.contacts.iter_mut().find(|c| c.id == entry.id) {
-                    Some(existing) => *existing = entry,
+                match existing {
+                    Some(i) => self.contacts[i] = entry,
                     None => self.contacts.push(entry),
                 }
             }
@@ -527,11 +697,15 @@ impl PlayerPicture {
                     });
                 }
             }
-            ReportKind::ObjectiveSecured { .. } => self.objective_secured = true,
+            ReportKind::ObjectiveSecured { .. }
+            | ReportKind::Sitrep {
+                escorting: true, ..
+            } => self.objective_secured = true,
             _ => {}
         }
         if let Some(unit) = self.unit_mut(&report.from) {
             unit.apply(report, exfil);
+            unit.answer(report);
         }
         self.radio_log.push(RadioEntry::Report(report.clone()));
     }
@@ -540,10 +714,17 @@ impl PlayerPicture {
         &self.briefing
     }
 
-    /// Moves every unit's dead-reckoned position on to `now`.
+    /// Moves every unit's dead-reckoned position on to `now`, and marks orders
+    /// without an answer for too long.
     pub fn update_estimates(&mut self, now: Tick) {
         for (unit, brief) in self.units.iter_mut().zip(&self.briefing.units) {
             unit.estimate = unit.estimate_at(now, brief);
+            if let Some(o) = &mut unit.last_order {
+                let overdue = o.sent.is_some_and(|s| now.0 >= s.0 + ACK_TIMEOUT.0);
+                if o.state == OrderState::Sent && overdue {
+                    o.state = OrderState::NoAck;
+                }
+            }
         }
     }
 
@@ -603,14 +784,49 @@ impl UnitPicture {
                 self.securing = false;
             }
             Action::Secure(_) => self.securing = true,
+            Action::Report => {}
         }
     }
 
+    /// Matches an answer to Control's last call.
+    fn answer(&mut self, report: &Report) {
+        let Some(order) = &mut self.last_order else {
+            return;
+        };
+        if !matches!(order.state, OrderState::Sent | OrderState::NoAck) {
+            return;
+        }
+        let answered = match (&order.command, &report.kind) {
+            (Command::Order { action, on, .. }, ReportKind::Acknowledged { action: a, on: o }) => {
+                action.kind() == *a && on == o
+            }
+            (Command::Order { action, .. }, ReportKind::Sitrep { .. }) => *action == Action::Report,
+            (Command::Codeword { word }, ReportKind::CodewordReceived(w)) => word == w,
+            _ => false,
+        };
+        order.state = match &report.kind {
+            _ if answered => OrderState::Acknowledged,
+            ReportKind::SayAgain => OrderState::SayAgain,
+            ReportKind::ConfirmOrder { .. } => OrderState::Confirm,
+            _ => return,
+        };
+    }
+
     fn apply(&mut self, report: &Report, exfil: Option<Waypoint>) {
+        let no_pos = report.missing(Gap::Position);
         match &report.kind {
-            ReportKind::Position(pos) => self.fix(report.tick, *pos),
+            ReportKind::Position(pos) => {
+                if !no_pos {
+                    self.fix(report.tick, *pos);
+                }
+            }
+            ReportKind::WaypointReached { .. } if report.missing(Gap::Name) => {
+                // Which one? Without the name, Control cannot tell how far it got.
+            }
             ReportKind::WaypointReached { waypoint, pos } => {
-                self.fix(report.tick, *pos);
+                if !no_pos {
+                    self.fix(report.tick, *pos);
+                }
                 self.reached.push(waypoint.clone());
                 // Units report waypoints in route order.
                 if self
@@ -633,6 +849,7 @@ impl UnitPicture {
                 }
                 ActionKind::Resume => self.halted = false,
                 ActionKind::Secure => self.securing = true,
+                ActionKind::Report => {}
             },
             ReportKind::Acknowledged { on: Some(_), .. } => {}
             ReportKind::CodewordReceived(Codeword::Abort) if self.kind == UnitKind::Squad => {
@@ -680,11 +897,34 @@ impl UnitPicture {
                 self.returning = false;
                 self.remaining_route.clear();
             }
+            ReportKind::Sitrep {
+                pos,
+                moving,
+                escorting,
+            } => {
+                if *escorting {
+                    self.escorting = true;
+                    self.securing = false;
+                }
+                if !no_pos {
+                    self.fix(report.tick, *pos);
+                }
+                if *moving {
+                    self.halted = false;
+                } else if !self.securing && !self.route_complete {
+                    self.halted = true;
+                }
+            }
+            ReportKind::TakingCover { .. } => self.halted = true,
+            ReportKind::MovingOn => self.halted = false,
             ReportKind::Contact { .. }
             | ReportKind::ContactLost { .. }
             | ReportKind::PhaseLine { .. }
             | ReportKind::Building { .. }
-            | ReportKind::DroneUnavailable => {}
+            | ReportKind::DroneUnavailable
+            | ReportKind::SayAgain
+            | ReportKind::ConfirmOrder { .. }
+            | ReportKind::Unreadable => {}
         }
         self.update_status();
     }
@@ -777,6 +1017,8 @@ mod tests {
             tick: Tick(tick),
             received: Tick(tick),
             kind,
+            tone: crate::report::Tone::Calm,
+            gaps: Vec::new(),
         }
     }
 
@@ -985,7 +1227,7 @@ mod tests {
             pos: Pos::new(1000, 2000),
         }];
         let order = Command::order("Eagle", Action::SetRoute(route.clone()));
-        p.note_order(Tick(7), &order);
+        p.note_order(Tick(7), 0, &order);
         assert_eq!(p.units()[0].ordered_route, route);
         assert_eq!(
             p.units()[0].last_position(),
@@ -996,6 +1238,7 @@ mod tests {
             p.radio_log(),
             [RadioEntry::Order {
                 tick: Tick(7),
+                call: 0,
                 command: order
             }]
         );
@@ -1034,27 +1277,28 @@ mod tests {
             serde_json::to_string(&p).unwrap(),
             concat!(
                 r#"{"briefing":{"mission":"t","text_key":null,"time_limit":0,"position_report_interval":50,"#,
-                r#""units":[{"callsign":"Eagle","kind":"squad","start":{"x":0,"y":0}}],"#,
+                r#""units":[{"callsign":"Eagle","kind":"squad","start":{"x":0,"y":0},"experience":"regular"}],"#,
                 r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0}}],"phase_lines":[],"no_go_zones":[],"exfil":null,"#,
                 r#""intel":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"#,
                 r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null}],"#,
-                r#""objective_tips":[],"drone_time":0},"#,
+                r#""objective_tips":[],"drone_time":0,"radio_net":false,"dead_zones":[]},"#,
                 r#""units":[{"callsign":"Eagle","kind":"squad","ordered_route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"#,
                 r#""remaining_route":[],"last_position":{"tick":50,"pos":{"x":5000,"y":0}},"reached":["Blue"],"#,
                 r#""status":"moving","waiting":[],"fallback":[],"pace":"fast","on_contact":"continue","#,
                 r#""compromised":false,"escorting":false,"launched":null,"#,
-                r#""estimate":{"pos":{"x":0,"y":0},"radius":0}}],"#,
+                r#""estimate":{"pos":{"x":0,"y":0},"radius":0},"last_order":null}],"#,
                 r#""contacts":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"strength":3,"#,
                 r#""reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null},"#,
                 r#"{"id":"C1","source":{"type":"unit","callsign":"Eagle"},"pos":{"x":7000,"y":0},"strength":null,"#,
                 r#""reliability":"unclear","uncertainty":25000,"observed":60,"received":60,"lost":70}],"#,
-                r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0},"report":null}],"objective_secured":false}"#
+                r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0},"report":null}],"objective_secured":false,"channel":{"on_air":null,"outbox":[]}}"#
             )
         );
 
         let entries = [
             RadioEntry::Order {
                 tick: Tick(3),
+                call: 0,
                 command: Command::Codeword {
                     word: Codeword::Anchor,
                 },
@@ -1087,13 +1331,95 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&entries).unwrap(),
             concat!(
-                r#"[{"type":"order","tick":3,"command":{"type":"codeword","word":"anchor"}},"#,
-                r#"{"type":"report","from":"Eagle","tick":4,"received":4,"kind":{"type":"acknowledged","data":{"action":"halt","on":"heron"}}},"#,
-                r#"{"type":"report","from":"Eagle","tick":5,"received":5,"kind":{"type":"position","data":{"x":1,"y":-2}}},"#,
-                r#"{"type":"report","from":"Eagle","tick":6,"received":6,"kind":{"type":"route_complete"}},"#,
-                r#"{"type":"report","from":"Eagle","tick":7,"received":7,"kind":{"type":"on_contact","data":{"rule":"evade","contact":2,"retreat_to":null}}},"#,
-                r#"{"type":"report","from":"Eagle","tick":8,"received":8,"kind":{"type":"secure_failed","data":{"building":"Barn","reason":"outnumbered"}}}]"#
+                r#"[{"type":"order","tick":3,"call":0,"command":{"type":"codeword","word":"anchor"}},"#,
+                r#"{"type":"report","from":"Eagle","tick":4,"received":4,"kind":{"type":"acknowledged","data":{"action":"halt","on":"heron"}},"tone":"calm","gaps":[]},"#,
+                r#"{"type":"report","from":"Eagle","tick":5,"received":5,"kind":{"type":"position","data":{"x":1,"y":-2}},"tone":"calm","gaps":[]},"#,
+                r#"{"type":"report","from":"Eagle","tick":6,"received":6,"kind":{"type":"route_complete"},"tone":"calm","gaps":[]},"#,
+                r#"{"type":"report","from":"Eagle","tick":7,"received":7,"kind":{"type":"on_contact","data":{"rule":"evade","contact":2,"retreat_to":null}},"tone":"calm","gaps":[]},"#,
+                r#"{"type":"report","from":"Eagle","tick":8,"received":8,"kind":{"type":"secure_failed","data":{"building":"Barn","reason":"outnumbered"}},"tone":"calm","gaps":[]}]"#
             )
         );
+    }
+
+    fn garbled(tick: u64, mut kind: ReportKind, gaps: &[Gap]) -> Report {
+        for &g in gaps {
+            kind.blank(g);
+        }
+        Report {
+            gaps: gaps.to_vec(),
+            ..report(tick, kind)
+        }
+    }
+
+    #[test]
+    fn a_contact_without_position_is_put_near_the_sender() {
+        let mut p = picture();
+        p.update_estimates(Tick(30)); // Eagle believed 3 m along its route
+        p.apply(&garbled(
+            30,
+            contact(4, 40_000, Reliability::Probable),
+            &[Gap::Position],
+        ));
+        let c = p.contacts().iter().find(|c| c.id == "C4").unwrap();
+        assert_eq!(c.pos, Pos::new(3000, 0), "Eagle's estimate, not the blank");
+        // A later clear report puts it right; a garbled one after that keeps it.
+        p.apply(&report(40, contact(4, 40_000, Reliability::Probable)));
+        p.apply(&garbled(
+            50,
+            contact(4, 41_000, Reliability::Probable),
+            &[Gap::Position],
+        ));
+        let c = p.contacts().iter().find(|c| c.id == "C4").unwrap();
+        assert_eq!(c.pos, Pos::new(40_000, 0));
+        assert_eq!(c.received, Tick(50));
+    }
+
+    #[test]
+    fn a_waypoint_without_name_or_position_teaches_nothing() {
+        let mut p = picture();
+        let reached = ReportKind::WaypointReached {
+            waypoint: "Blue".into(),
+            pos: Pos::new(5000, 0),
+        };
+        p.apply(&garbled(50, reached.clone(), &[Gap::Name]));
+        assert!(p.units()[0].reached.is_empty());
+        assert_eq!(p.units()[0].remaining_route.len(), 1);
+        p.apply(&garbled(50, reached, &[Gap::Position]));
+        assert_eq!(p.units()[0].reached, ["Blue"]);
+        assert_eq!(p.units()[0].last_position, None);
+        p.apply(&garbled(60, ReportKind::Compromised, &[Gap::All]));
+        assert!(!p.units()[0].compromised, "unreadable");
+        assert_eq!(p.radio_log().len(), 3, "but logged");
+    }
+
+    #[test]
+    fn order_states_follow_the_radio() {
+        let mut p = picture();
+        let halt = Command::order("Eagle", Action::Halt);
+        let state = |p: &PlayerPicture| p.units()[0].last_order.as_ref().unwrap().state;
+        p.note_order(Tick(0), 0, &halt);
+        assert_eq!(state(&p), OrderState::Waiting);
+        p.note_sent(Tick(40), 0);
+        assert_eq!(state(&p), OrderState::Sent);
+        p.apply(&report(45, ReportKind::SayAgain));
+        assert_eq!(state(&p), OrderState::SayAgain);
+        p.note_order(Tick(50), 1, &halt);
+        p.note_sent(Tick(90), 1);
+        p.update_estimates(Tick(289));
+        assert_eq!(state(&p), OrderState::Sent);
+        p.update_estimates(Tick(290));
+        assert_eq!(state(&p), OrderState::NoAck, "20 s without answer");
+        // A late answer still counts.
+        p.apply(&report(
+            300,
+            ReportKind::Acknowledged {
+                action: ActionKind::Halt,
+                on: None,
+            },
+        ));
+        assert_eq!(state(&p), OrderState::Acknowledged);
+        p.note_order(Tick(310), 2, &halt);
+        p.note_withdrawn(Tick(311), 2);
+        assert_eq!(state(&p), OrderState::Withdrawn);
     }
 }

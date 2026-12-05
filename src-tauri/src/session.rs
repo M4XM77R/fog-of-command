@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sim::{
     Briefing, Command, Debrief, Mission, Plan, PlanError, PlayerPicture, RadioEntry, ReconMenu,
-    Simulation, Tick,
+    Replay, ReplayFrame, Simulation, Tick,
 };
 
 /// The six phases of DESIGN.md ("Spielablauf").
@@ -77,6 +77,9 @@ pub enum SessionError {
 }
 
 pub struct Session {
+    /// The mission file as loaded, with all its variants.
+    base: Mission,
+    /// The night this seed set up. What the player sees is drawn from it.
     mission: Mission,
     seed: u64,
     phase: Phase,
@@ -84,18 +87,23 @@ pub struct Session {
     sim: Option<Simulation>,
     paused: bool,
     speed: u8,
+    /// Built when the mission ends.
+    replay: Option<Replay>,
 }
 
 impl Session {
-    pub fn new(mission: Mission, seed: u64) -> Self {
+    pub fn new(base: Mission, seed: u64) -> Self {
+        let mission = base.for_seed(seed);
         Self {
             plan: Plan::suggested(&mission),
+            base,
             mission,
             seed,
             phase: Phase::Mission,
             sim: None,
             paused: false,
             speed: 1,
+            replay: None,
         }
     }
 
@@ -167,9 +175,22 @@ impl Session {
         Ok(())
     }
 
-    /// Back to the start with the same mission and seed.
-    pub fn restart(&mut self) {
-        *self = Session::new(self.mission.clone(), self.seed);
+    /// Back to the start of the same mission, with the given seed (the same one
+    /// to play that night again, a new one for a new night).
+    pub fn restart(&mut self, seed: u64) {
+        *self = Session::new(self.base.clone(), seed);
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// One moment of the finished run, with the truth. Debrief only (rule 1).
+    pub fn replay_frame(&self, tick: Tick) -> Result<ReplayFrame, SessionError> {
+        match (&self.replay, self.phase) {
+            (Some(replay), Phase::Debrief) => Ok(replay.frame(tick)),
+            _ => Err(SessionError::WrongPhase { phase: self.phase }),
+        }
     }
 
     pub fn set_paused(&mut self, paused: bool) {
@@ -207,6 +228,7 @@ impl Session {
             sim.step();
             if sim.outcome().is_some() {
                 self.phase = Phase::Debrief;
+                self.replay = sim.replay();
                 break;
             }
         }
@@ -222,7 +244,20 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
-    use sim::{Action, ActionKind, Codeword, Report, ReportKind};
+    use sim::{Action, ActionKind, Codeword, IntelClaim, Report, ReportKind, Tone};
+
+    trait FreeTip {
+        fn intel_objective_tip(&self) -> Option<String>;
+    }
+
+    impl FreeTip for Mission {
+        fn intel_objective_tip(&self) -> Option<String> {
+            self.intel.iter().find_map(|t| match &t.says {
+                IntelClaim::ObjectiveIn { building } if t.cost == 0 => Some(building.clone()),
+                _ => None,
+            })
+        }
+    }
 
     use super::*;
 
@@ -335,6 +370,7 @@ mod tests {
             [
                 RadioEntry::Order {
                     tick: Tick(1),
+                    call: 0,
                     command: halt
                 },
                 RadioEntry::Report(Report {
@@ -344,7 +380,9 @@ mod tests {
                     kind: ReportKind::Acknowledged {
                         action: ActionKind::Halt,
                         on: None
-                    }
+                    },
+                    tone: Tone::Calm,
+                    gaps: Vec::new(),
                 }),
             ]
         );
@@ -362,13 +400,36 @@ mod tests {
         for _ in 0..5999 {
             assert!(s.tick().is_some());
             assert!(s.view().debrief.is_none());
+            assert!(s.replay_frame(Tick(0)).is_err(), "no truth before the end");
         }
         let last = s.tick().unwrap();
         assert_eq!(last.phase, Phase::Debrief);
         assert!(s.tick().is_none(), "nothing runs after the end");
         assert!(s.view().debrief.is_some());
-        s.restart();
+        let frame = s.replay_frame(Tick(600)).unwrap();
+        assert_eq!(frame.tick, Tick(600));
+        assert!(!frame.truth.units.is_empty());
+        s.restart(43);
         assert_eq!(s.view().phase, Phase::Mission);
+        assert_eq!(s.view().seed, 43);
         assert!(s.view().debrief.is_none());
+        assert!(s.replay_frame(Tick(0)).is_err());
+    }
+
+    #[test]
+    fn the_seed_sets_up_the_night_and_the_briefing_shows_only_that() {
+        let base = Mission::from_json(super::super::DEFAULT_MISSION).unwrap();
+        let mut nights = std::collections::BTreeSet::new();
+        for seed in 0..12 {
+            let s = Session::new(base.clone(), seed);
+            let tip = s.view().briefing.objective_tips[0].building.clone();
+            assert_eq!(tip, s.mission.intel_objective_tip().unwrap());
+            nights.insert(s.mission.variant.clone().unwrap());
+            // Same seed, same night; restart keeps the mission file with all variants.
+            let mut again = Session::new(base.clone(), seed);
+            again.restart(seed);
+            assert_eq!(again.mission, s.mission);
+        }
+        assert_eq!(nights.len(), 3);
     }
 }

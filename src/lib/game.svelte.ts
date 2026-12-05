@@ -1,6 +1,7 @@
 // Reactive copy of what the backend sends, plus the plan draft the player edits
 // before the mission. Holds no game rules: the backend checks every plan.
 import { getView, issueCommand, onUpdate, restart, setPaused, setPlan, setSpeed, startMission } from "./api";
+import { isMuted, play, setMuted, wake } from "./sound";
 import type {
   Briefing,
   Command,
@@ -32,6 +33,7 @@ class Game {
   picture = $state<PlayerPicture | null>(null);
   radioLog = $state<RadioEntry[]>([]);
   debrief = $state<Debrief | null>(null);
+  muted = $state(isMuted());
 
   async connect(): Promise<() => void> {
     // Listen first so that no update between the two calls is lost.
@@ -44,7 +46,10 @@ class Game {
       }
       this.time = update.time;
       this.picture = update.picture;
-      if (update.entries.length > 0) this.radioLog.push(...update.entries);
+      if (update.entries.length > 0) {
+        this.radioLog.push(...update.entries);
+        play(update.entries);
+      }
       if (update.phase === "debrief" && this.phase !== "debrief") {
         void this.refresh();
       }
@@ -102,12 +107,20 @@ class Game {
     await this.attempt(() => startMission($state.snapshot(plan)));
   }
 
-  async restart(): Promise<void> {
-    await this.attempt(restart);
+  /** Back to the mission: the same night again or a new one. */
+  async restart(sameSeed: boolean): Promise<void> {
+    await this.attempt(() => restart(sameSeed));
   }
 
   async send(command: Command): Promise<void> {
+    wake();
     await this.attempt(() => issueCommand(command));
+  }
+
+  toggleMute(): void {
+    wake();
+    this.muted = !this.muted;
+    setMuted(this.muted);
   }
 
   async togglePause(): Promise<void> {

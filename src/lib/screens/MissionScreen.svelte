@@ -38,7 +38,11 @@
     <h2>{t("mission.units")}</h2>
     <ul>
       {#each briefing.units as u (u.callsign)}
-        <li><span class="own">{u.callsign}</span> · {t(`kind.${u.kind}`)}</li>
+        <li>
+          <span class="own">{u.callsign}</span> · {t(`kind.${u.kind}`)}{u.experience
+            ? ` · ${t(`experience.${u.experience}`)}`
+            : ""}
+        </li>
       {/each}
     </ul>
     {#if rules.length > 0}

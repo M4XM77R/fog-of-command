@@ -1,24 +1,28 @@
 //! The fixed-tick simulation loop.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 
 use crate::command::{Command, ScheduledCommand};
 use crate::debrief::{Debrief, FailReason, Outcome};
-use crate::geom::Tick;
-use crate::mission::Mission;
-use crate::picture::{Briefing, PlayerPicture, UnitKind};
+use crate::geom::{Pos, Tick};
+use crate::history::{History, MarkerKind, StressCurve, Unscrambled};
+use crate::mission::{Mission, RadioSpec};
+use crate::picture::{Briefing, ChannelView, PlayerPicture, UnitKind};
 use crate::plan::Plan;
-use crate::report::{Report, ReportKind};
-use crate::world::{Objective, Outbox, WorldState};
+use crate::radio::{Call, Channel, Reception, Speaker, UnitCall};
+use crate::replay::Replay;
+use crate::report::{Gap, Report, ReportKind};
+use crate::world::{Objective, Outbox, STRESS_MAX, WorldState};
 
 /// One random stream per purpose, all from the same seed. Adding a new kind of
 /// randomness never shifts the numbers an existing one draws.
 const STREAM_MARCH: u64 = 0;
 const STREAM_RADIO: u64 = 1;
 const STREAM_SPOTTING: u64 = 2;
+const STREAM_GARBLE: u64 = 3;
 
 fn rng(seed: u64, stream: u64) -> ChaCha8Rng {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -31,6 +35,7 @@ fn rng(seed: u64, stream: u64) -> ChaCha8Rng {
 #[derive(Debug, Clone)]
 pub struct Simulation {
     tick: Tick,
+    seed: u64,
     mission: Mission,
     plan: Plan,
     world: WorldState,
@@ -41,51 +46,89 @@ pub struct Simulation {
     radio_rng: ChaCha8Rng,
     /// Position and strength errors of sightings.
     spot_rng: ChaCha8Rng,
+    /// Interference on the channel.
+    garble_rng: ChaCha8Rng,
     pending: VecDeque<ScheduledCommand>,
-    /// Per unit: reports sent but not yet received, in order of arrival.
+    /// Per unit: reports sent but not yet on the channel (or, without a
+    /// channel, not yet received), in order. `received` holds the tick they are ready.
     in_flight: Vec<VecDeque<Report>>,
     /// Shortest and longest radio delay.
     radio_delay: (Tick, Tick),
+    /// The shared channel. `None`: the mission has no radio model.
+    channel: Option<Channel>,
+    radio: Option<RadioSpec>,
+    /// Number of Control's next call.
+    next_call: u32,
     /// Every executed command with the tick it ran at. Replaying it gives the same run.
     command_log: Vec<ScheduledCommand>,
     report_interval: Tick,
     outcome: Option<Outcome>,
     debrief: Option<Debrief>,
+    history: History,
+    contacts_marked: HashSet<u32>,
 }
 
 impl Simulation {
-    /// The plan is used as given. Check it with `Plan::validate` first.
+    /// The plan is used as given. Check it with `Plan::validate` first. A mission
+    /// with variants is first set up for the seed (`Mission::for_seed`).
     pub fn new(
         mission: &Mission,
         seed: u64,
         plan: &Plan,
         mut commands: Vec<ScheduledCommand>,
     ) -> Self {
+        let mission = mission.for_seed(seed);
         // Stable sort: commands for the same tick keep their order.
         commands.sort_by_key(|c| c.at);
-        let world = WorldState::new(mission, plan);
+        let world = WorldState::new(&mission, plan);
+        let history = History {
+            stress: world
+                .squads()
+                .map(|u| StressCurve {
+                    callsign: u.callsign.clone(),
+                    samples: Vec::new(),
+                })
+                .collect(),
+            ..History::default()
+        };
         Self {
             tick: Tick(0),
-            mission: mission.clone(),
+            seed,
             plan: plan.clone(),
             in_flight: vec![VecDeque::new(); world.units.len()],
             world,
-            picture: PlayerPicture::new(Briefing::new(mission, plan), plan),
+            picture: PlayerPicture::new(Briefing::new(&mission, plan), plan),
             rng: rng(seed, STREAM_MARCH),
             radio_rng: rng(seed, STREAM_RADIO),
             spot_rng: rng(seed, STREAM_SPOTTING),
+            garble_rng: rng(seed, STREAM_GARBLE),
             pending: commands.into(),
             radio_delay: mission.radio_delay(),
+            channel: mission.radio.as_ref().map(|_| Channel::default()),
+            radio: mission.radio.clone(),
+            next_call: 0,
             command_log: Vec::new(),
             report_interval: mission.position_report_interval(),
             outcome: None,
             debrief: None,
+            history,
+            contacts_marked: HashSet::new(),
+            mission,
         }
     }
 
     /// The tick that the next call to `step` will simulate.
     pub fn tick(&self) -> Tick {
         self.tick
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    /// The mission as played (with the variant the seed picked).
+    pub fn mission(&self) -> &Mission {
+        &self.mission
     }
 
     pub fn picture(&self) -> &PlayerPicture {
@@ -131,44 +174,56 @@ impl Simulation {
         self.debrief.as_ref()
     }
 
+    /// The run again, to look at any moment of it with the truth. Only once the
+    /// mission is over (rule 1).
+    pub fn replay(&self) -> Option<Replay> {
+        self.outcome?;
+        Some(Replay::record(
+            &self.mission,
+            self.seed,
+            &self.plan,
+            self.command_log.clone(),
+        ))
+    }
+
+    pub(crate) fn world(&self) -> &WorldState {
+        &self.world
+    }
+
     /// Simulates one tick: commands first, then movement, sightings, the enemy's
-    /// reaction, securing and position reports. Reports are sent now and arrive
-    /// after the radio delay. Returns the reports that reached Control during this
-    /// tick. Does nothing once the mission is over.
+    /// reaction, securing, stress and position reports. Reports wait for the radio
+    /// delay, then for the channel (if the mission has one). Returns the reports
+    /// that reached Control during this tick. Does nothing once the mission is over.
     pub fn step(&mut self) -> Vec<Report> {
         if self.outcome.is_some() {
             return Vec::new();
         }
         let now = self.tick;
         let mut out = Outbox::new();
+        let mut received = Vec::new();
 
         while self.pending.front().is_some_and(|c| c.at <= now) {
             let Some(scheduled) = self.pending.pop_front() else {
                 break;
             };
-            self.picture.note_order(now, &scheduled.command);
             self.command_log
                 .push(ScheduledCommand::new(now, scheduled.command.clone()));
-            match scheduled.command {
-                Command::Order { to, action, on } => {
-                    // An order to nobody is logged but goes unanswered.
-                    if let Some(i) = self.world.unit_index(&to) {
-                        let reports = self.world.order(now, i, action, on);
-                        out.extend(reports.into_iter().map(|r| (i, r)));
-                    }
-                }
-                Command::Codeword { word } => out.extend(self.world.codeword(now, word)),
-            }
+            out.extend(self.give(now, scheduled.command));
         }
 
         out.extend(self.world.advance_units(&mut self.rng));
-        self.world.advance_enemies();
+        self.world.advance_enemies(now);
         out.extend(
             self.world
                 .spot(now, self.report_interval, &mut self.spot_rng),
         );
+        let alarm_before = self.world.alarm.is_some();
         out.extend(self.world.detect(now));
         out.extend(self.world.resolve_securing(now));
+        if !alarm_before && self.world.alarm.is_some() {
+            self.history.mark(now, MarkerKind::Alarm, None);
+        }
+        out.extend(self.world.update_stress(now));
 
         let interval = self.report_interval.0;
         if interval > 0 && now.0 > 0 && now.0 % interval == 0 {
@@ -187,14 +242,33 @@ impl Simulation {
         for (unit, kind) in out {
             self.send(now, unit, kind);
         }
-        let mut received = Vec::new();
-        for queue in &mut self.in_flight {
-            while queue.front().is_some_and(|r| r.received <= now) {
-                let Some(report) = queue.pop_front() else {
+        for unit in 0..self.in_flight.len() {
+            while self.in_flight[unit]
+                .front()
+                .is_some_and(|r| r.received <= now)
+            {
+                let Some(report) = self.in_flight[unit].pop_front() else {
                     break;
                 };
-                self.picture.apply(&report);
-                received.push(report);
+                let direct = self.channel.is_none() || !self.world.units[unit].delayed;
+                if direct {
+                    self.deliver(now, report, Vec::new(), &mut received);
+                } else if let Some(channel) = &mut self.channel {
+                    channel.push(Call::Unit(UnitCall {
+                        unit,
+                        tick: report.tick,
+                        kind: report.kind,
+                        tone: report.tone,
+                    }));
+                }
+            }
+        }
+        self.run_channel(now, &mut received);
+
+        if now.0 % StressCurve::EVERY.0 == 0 {
+            for (curve, unit) in self.history.stress.iter_mut().zip(self.world.squads()) {
+                let points = u64::from(unit.stress) * 100 / u64::from(STRESS_MAX);
+                curve.samples.push(points as u8);
             }
         }
         self.tick = now.next();
@@ -203,10 +277,202 @@ impl Simulation {
         received
     }
 
-    /// Puts a report on the radio. A unit's reports arrive in the order it sent
-    /// them: none overtakes the one before it. The drone's data link has no delay.
+    /// Control gives a command: it goes on the channel, or (without one, or to
+    /// the drone's data link) straight to the units.
+    fn give(&mut self, now: Tick, command: Command) -> Outbox {
+        let mut out = Outbox::new();
+        if let Command::Withdraw { call } = command {
+            if self.channel.as_mut().is_some_and(|c| c.withdraw(call)) {
+                self.picture.note_withdrawn(now, call);
+            }
+            return out;
+        }
+        let call = self.next_call;
+        self.next_call += 1;
+        self.picture.note_order(now, call, &command);
+        if let Command::Codeword { word } = command {
+            self.history
+                .mark(now, MarkerKind::Codeword, Some(&format!("{word:?}")));
+        }
+        let to_drone = match &command {
+            Command::Order { to, .. } => self
+                .world
+                .unit_index(to)
+                .is_some_and(|i| !self.world.units[i].delayed),
+            _ => false,
+        };
+        match &mut self.channel {
+            Some(channel) if !to_drone => channel.push(Call::Control { call, command }),
+            _ => {
+                self.picture.note_sent(now, call);
+                let reception = vec![Reception::Clear; self.world.units.len()];
+                let reception = match &command {
+                    Command::Order { to, .. } => {
+                        let lost = self.channel.is_some()
+                            && self
+                                .world
+                                .unit_index(to)
+                                .is_some_and(|i| self.world.in_dead_zone(self.world.units[i].pos));
+                        if lost {
+                            vec![Reception::Lost; self.world.units.len()]
+                        } else {
+                            reception
+                        }
+                    }
+                    _ => reception,
+                };
+                out.extend(self.hear(now, &command, &reception));
+            }
+        }
+        out
+    }
+
+    /// The units act on a call from Control, each as far as they understood it.
+    fn hear(&mut self, now: Tick, command: &Command, reception: &[Reception]) -> Outbox {
+        let mut out = Outbox::new();
+        match command {
+            Command::Order { to, action, on } => {
+                // An order to nobody is logged but goes unanswered.
+                if let Some(i) = self.world.unit_index(to) {
+                    match &reception[i] {
+                        Reception::Clear => {
+                            let reports = self.world.order(now, i, action.clone(), *on);
+                            out.extend(reports.into_iter().map(|r| (i, r)));
+                        }
+                        Reception::Garbled(_) => {
+                            if self.world.units[i].kind != UnitKind::Post {
+                                out.push((i, self.world.say_again(i)));
+                            }
+                        }
+                        Reception::Lost => {}
+                    }
+                }
+            }
+            Command::Codeword { word } => {
+                for (i, rec) in reception.iter().enumerate() {
+                    match rec {
+                        Reception::Clear => {
+                            let reports = self.world.codeword_for(now, i, *word);
+                            out.extend(reports.into_iter().map(|r| (i, r)));
+                        }
+                        Reception::Garbled(_) => {
+                            if self.world.units[i].kind == UnitKind::Squad {
+                                out.push((i, self.world.say_again(i)));
+                            }
+                        }
+                        Reception::Lost => {}
+                    }
+                }
+            }
+            Command::Withdraw { .. } => {}
+        }
+        out
+    }
+
+    /// One tick of the channel: the call that ends reaches its listeners, the
+    /// next one goes on air.
+    fn run_channel(&mut self, now: Tick, received: &mut Vec<Report>) {
+        let (Some(channel), Some(radio)) = (&mut self.channel, &self.radio) else {
+            return;
+        };
+        let world = &self.world;
+        let rng = &mut self.garble_rng;
+        let ended = channel.tick(now, |call| listen(world, radio, rng, call));
+        let view = ChannelView {
+            on_air: channel.on_air().map(|air| match &air.call {
+                Call::Control { .. } => (Speaker::Control, air.ends),
+                Call::Unit(u) => match air.reception.first() {
+                    Some(Reception::Lost) | None => (Speaker::Static, air.ends),
+                    _ => (
+                        Speaker::Unit(world.units[u.unit].callsign.clone()),
+                        air.ends,
+                    ),
+                },
+            }),
+            outbox: channel.waiting_control_calls().collect(),
+        };
+        self.picture.set_channel(view);
+        let Some(air) = ended else {
+            return;
+        };
+        match air.call {
+            Call::Control { call, command } => {
+                self.picture.note_sent(now, call);
+                let reports = self.hear(now, &command, &air.reception);
+                for (unit, kind) in reports {
+                    self.send(now, unit, kind);
+                }
+            }
+            Call::Unit(u) => {
+                let callsign = self.world.units[u.unit].callsign.clone();
+                let report = Report {
+                    from: callsign.clone(),
+                    tick: u.tick,
+                    received: now,
+                    kind: u.kind,
+                    tone: u.tone,
+                    gaps: Vec::new(),
+                };
+                match air.reception.into_iter().next() {
+                    Some(Reception::Lost) | None => {
+                        self.history.lost_calls += 1;
+                        self.history.mark(now, MarkerKind::Lost, Some(&callsign));
+                    }
+                    Some(Reception::Clear) => self.deliver(now, report, Vec::new(), received),
+                    Some(Reception::Garbled(gaps)) => {
+                        self.history.garbled_calls += 1;
+                        self.history.mark(now, MarkerKind::Garbled, Some(&callsign));
+                        self.history.unscrambled.push(Unscrambled {
+                            entry: self.picture.radio_log().len(),
+                            kind: report.kind.clone(),
+                        });
+                        self.deliver(now, report, gaps, received);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A report reaches Control, minus what interference took out of it.
+    fn deliver(&mut self, now: Tick, mut report: Report, gaps: Vec<Gap>, out: &mut Vec<Report>) {
+        for &gap in &gaps {
+            report.kind.blank(gap);
+        }
+        report.gaps = gaps;
+        report.received = report.received.max(now);
+        if self.channel.is_some() {
+            report.received = now;
+        }
+        self.picture.apply(&report);
+        out.push(report);
+    }
+
+    /// Puts a report on its way. A unit's reports keep their order: none overtakes
+    /// the one before it. The drone's data link has no delay, and in a dead zone
+    /// nothing gets out of it.
     fn send(&mut self, now: Tick, unit: usize, kind: ReportKind) {
-        let (min, max) = if self.world.units[unit].delayed {
+        let callsign = self.world.units[unit].callsign.clone();
+        let marker = match &kind {
+            ReportKind::Contact { contact, .. } if self.contacts_marked.insert(*contact) => {
+                Some(MarkerKind::Contact)
+            }
+            ReportKind::Compromised => Some(MarkerKind::Compromised),
+            ReportKind::TakingCover { .. } => Some(MarkerKind::TakingCover),
+            ReportKind::ObjectiveSecured { .. } => Some(MarkerKind::Secured),
+            ReportKind::ObjectiveNotFound { .. } => Some(MarkerKind::NotFound),
+            _ => None,
+        };
+        if let Some(marker) = marker {
+            self.history.mark(now, marker, Some(&callsign));
+        }
+        let delayed = self.world.units[unit].delayed;
+        if !delayed && self.channel.is_some() && self.world.in_dead_zone(self.world.units[unit].pos)
+        {
+            self.history.lost_calls += 1;
+            self.history.mark(now, MarkerKind::Lost, Some(&callsign));
+            return;
+        }
+        let (min, max) = if delayed {
             self.radio_delay
         } else {
             (Tick(0), Tick(0))
@@ -216,13 +482,16 @@ impl Simulation {
         } else {
             min.0
         };
+        let tone = self.world.tone(unit);
         let queue = &mut self.in_flight[unit];
         let earliest = queue.back().map_or(Tick(0), |r| r.received);
         queue.push_back(Report {
-            from: self.world.units[unit].callsign.clone(),
+            from: callsign,
             tick: now,
             received: Tick(now.0 + delay).max(earliest),
             kind,
+            tone,
+            gaps: Vec::new(),
         });
     }
 
@@ -268,6 +537,7 @@ impl Simulation {
             &self.plan,
             outcome,
             elapsed,
+            self.history.clone(),
         ));
     }
 
@@ -347,6 +617,73 @@ impl Simulation {
             reports.extend(self.step());
         }
         reports
+    }
+}
+
+/// What the listeners make of a call, decided as it goes on air. A unit's call:
+/// one entry, for Control. Control's call: one entry per unit.
+fn listen(
+    world: &WorldState,
+    radio: &RadioSpec,
+    rng: &mut ChaCha8Rng,
+    call: &Call,
+) -> Vec<Reception> {
+    match call {
+        Call::Unit(u) => {
+            let unit = &world.units[u.unit];
+            let stress = u64::from(unit.stress) * u64::from(radio.stress_garble_pct) * 10
+                / u64::from(STRESS_MAX);
+            vec![receive(
+                world,
+                radio,
+                rng,
+                unit.pos,
+                stress,
+                u.kind.gap_candidates(),
+            )]
+        }
+        Call::Control { .. } => world
+            .units
+            .iter()
+            .map(|unit| receive(world, radio, rng, unit.pos, 0, &[]))
+            .collect(),
+    }
+}
+
+/// Interference for one listener: a quarter of the garbled calls are lost
+/// entirely. Chances in permille: base, plus distance to Control's antenna up to
+/// the radio's range, plus the sender's stress (`stress_permille`).
+fn receive(
+    world: &WorldState,
+    radio: &RadioSpec,
+    rng: &mut ChaCha8Rng,
+    pos: Pos,
+    stress_permille: u64,
+    candidates: &[Gap],
+) -> Reception {
+    if world.in_dead_zone(pos) {
+        return Reception::Lost;
+    }
+    let range = radio.range_m.max(1) * 1000;
+    let distance = radio.control.to_pos().distance_to(pos).min(range);
+    let chance = u64::from(radio.base_garble_pct) * 10
+        + u64::from(radio.range_garble_pct) * 10 * distance as u64 / range as u64
+        + stress_permille;
+    let roll = rng.next_u64() % 1000;
+    if roll < chance / 4 {
+        Reception::Lost
+    } else if roll < chance {
+        if candidates.is_empty() {
+            return Reception::Garbled(vec![Gap::All]);
+        }
+        let n = (1 + rng.next_u64() % 2).min(candidates.len() as u64) as usize;
+        let start = (rng.next_u64() % candidates.len() as u64) as usize;
+        let gaps = (0..n)
+            .map(|k| candidates[(start + k) % candidates.len()])
+            .collect();
+        Reception::Garbled(gaps)
+    } else {
+        Reception::Clear
     }
 }
 
@@ -1475,5 +1812,471 @@ mod tests {
             })
         );
         assert_eq!(sim.debrief().unwrap().ended_at, Tick(6000));
+    }
+}
+
+/// M5: channel, interference, stress, trust, search.
+#[cfg(test)]
+mod m5_tests {
+    use super::*;
+    use crate::command::{Action, ActionKind, Codeword, CodewordOrder};
+    use crate::geom::Waypoint;
+    use crate::history::MarkerKind;
+    use crate::picture::{OrderState, RadioEntry};
+    use crate::report::Tone;
+    use crate::world::Search;
+
+    /// Eagle and Viper walk east at 1 m/s, side by side (Viper 50 m north). One
+    /// radio channel without interference unless `garble_pct` is set. Optional
+    /// dead zone, enemies and stress model as JSON snippets.
+    fn mission(garble_pct: u32, dead_zone: &str, enemies: &str, stress: bool) -> Mission {
+        let stress = if stress {
+            r#""stress": { "new_contact": 15, "near_per_s": 1, "near_m": 40, "alarm": 25,
+                "cut_off_per_10s": 5, "cut_off_after_s": 60, "say_again": 5,
+                "spotted_again": 15, "calm_per_10s": 1 },"#
+        } else {
+            ""
+        };
+        Mission::from_json(&format!(
+            r#"{{ "name": "m5", "position_report_interval_s": 0, {stress}
+                 "squads": [
+                   {{ "callsign": "Eagle", "start": {{ "x_m": 0, "y_m": 0 }},
+                      "speed_mm_per_s": 1000, "speed_jitter_mm_per_s": 0, "spot_range_m": 50,
+                      "stress_factor_pct": 70,
+                      "route": [ {{ "name": "East", "x_m": 1000, "y_m": 0 }} ] }},
+                   {{ "callsign": "Viper", "start": {{ "x_m": 0, "y_m": 50 }},
+                      "speed_mm_per_s": 1000, "speed_jitter_mm_per_s": 0, "spot_range_m": 50,
+                      "stress_factor_pct": 130,
+                      "route": [ {{ "name": "East2", "x_m": 1000, "y_m": 50 }} ] }} ],
+                 "enemies": [ {enemies} ],
+                 "radio": {{ "control": {{ "x_m": 0, "y_m": 0 }}, "base_garble_pct": {garble_pct},
+                    "range_garble_pct": 0, "range_m": 1000, "stress_garble_pct": 0,
+                    "dead_zones": [ {dead_zone} ] }} }}"#
+        ))
+        .unwrap()
+    }
+
+    fn plain() -> Mission {
+        mission(0, "", "", false)
+    }
+
+    fn sim_with(m: &Mission, commands: Vec<ScheduledCommand>) -> Simulation {
+        Simulation::new(m, 1, &Plan::suggested(m), commands)
+    }
+
+    fn run(sim: &mut Simulation, ticks: u64) -> Vec<Report> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            out.extend(sim.step());
+        }
+        out
+    }
+
+    fn halt(to: &str) -> Command {
+        Command::order(to, Action::Halt)
+    }
+
+    #[test]
+    fn an_order_acts_only_once_it_is_on_air_for_its_airtime() {
+        let m = plain();
+        let mut sim = sim_with(&m, vec![ScheduledCommand::new(Tick(0), halt("Eagle"))]);
+        run(&mut sim, 40); // 4 s of airtime from tick 0
+        assert!(!sim.world.units[0].halted, "still on air");
+        run(&mut sim, 1);
+        assert!(sim.world.units[0].halted);
+    }
+
+    #[test]
+    fn an_order_is_acknowledged_exactly_once() {
+        let m = plain();
+        let mut sim = sim_with(&m, vec![ScheduledCommand::new(Tick(0), halt("Eagle"))]);
+        let acks = run(&mut sim, 600)
+            .into_iter()
+            .filter(|r| matches!(r.kind, ReportKind::Acknowledged { .. }))
+            .count();
+        assert_eq!(acks, 1);
+        let order = sim
+            .picture()
+            .unit("Eagle")
+            .unwrap()
+            .last_order
+            .clone()
+            .unwrap();
+        assert_eq!(order.state, OrderState::Acknowledged);
+    }
+
+    #[test]
+    fn control_waits_for_a_busy_channel_and_can_withdraw() {
+        let m = plain();
+        let commands = vec![
+            ScheduledCommand::new(Tick(0), halt("Eagle")),
+            ScheduledCommand::new(Tick(0), halt("Viper")),
+            ScheduledCommand::new(Tick(5), Command::Withdraw { call: 1 }),
+        ];
+        let mut sim = sim_with(&m, commands);
+        run(&mut sim, 3);
+        assert_eq!(
+            sim.picture().channel().outbox,
+            vec![1],
+            "Viper's call waits"
+        );
+        assert_eq!(
+            sim.picture()
+                .channel()
+                .on_air
+                .as_ref()
+                .map(|(s, _)| s.clone()),
+            Some(Speaker::Control)
+        );
+        run(&mut sim, 300);
+        assert!(sim.world.units[0].halted);
+        assert!(!sim.world.units[1].halted, "withdrawn before it went out");
+        let viper = sim.picture().unit("Viper").unwrap();
+        assert_eq!(
+            viper.last_order.as_ref().unwrap().state,
+            OrderState::Withdrawn
+        );
+    }
+
+    #[test]
+    fn a_dead_zone_swallows_everything_both_ways() {
+        // Eagle starts inside the dead zone.
+        let m = mission(
+            0,
+            r#"{ "name": "Hollow", "x_m": 0, "y_m": 0, "radius_m": 20 }"#,
+            "",
+            false,
+        );
+        let mut sim = sim_with(&m, vec![ScheduledCommand::new(Tick(0), halt("Eagle"))]);
+        let reports = run(&mut sim, 150);
+        assert!(!sim.world.units[0].halted, "the order never arrived");
+        assert!(reports.iter().all(|r| r.from != "Eagle"));
+        // No answer: after 20 s Control counts it as not received.
+        let order = sim
+            .picture()
+            .unit("Eagle")
+            .unwrap()
+            .last_order
+            .clone()
+            .unwrap();
+        assert_eq!(order.state, OrderState::Sent);
+        run(&mut sim, 200);
+        let order = sim
+            .picture()
+            .unit("Eagle")
+            .unwrap()
+            .last_order
+            .clone()
+            .unwrap();
+        assert_eq!(order.state, OrderState::NoAck);
+    }
+
+    #[test]
+    fn a_code_word_reaches_each_unit_on_its_own() {
+        // Viper sits in the dead zone; Eagle hears the code word, Viper does not.
+        let m = mission(
+            0,
+            r#"{ "name": "Hollow", "x_m": 0, "y_m": 50, "radius_m": 20 }"#,
+            "",
+            false,
+        );
+        let mut plan = Plan::suggested(&m);
+        for squad in &mut plan.squads {
+            squad.on_codeword = vec![CodewordOrder {
+                codeword: Codeword::Anchor,
+                action: Action::Halt,
+            }];
+        }
+        let anchor = Command::Codeword {
+            word: Codeword::Anchor,
+        };
+        let mut sim = Simulation::new(&m, 1, &plan, vec![ScheduledCommand::new(Tick(0), anchor)]);
+        run(&mut sim, 100);
+        assert!(sim.world.units[0].halted);
+        assert!(!sim.world.units[1].halted);
+        assert_eq!(sim.world.units[1].waiting.len(), 1, "still waiting for it");
+    }
+
+    #[test]
+    fn a_garbled_order_gets_say_again_and_changes_nothing() {
+        // 100 % interference: a quarter of the calls are lost, the rest garbled.
+        let m = mission(100, "", "", false);
+        let commands = (0..20)
+            .map(|k| ScheduledCommand::new(Tick(k * 50), halt("Eagle")))
+            .collect();
+        let mut sim = sim_with(&m, commands);
+        run(&mut sim, 1200);
+        assert!(!sim.world.units[0].halted);
+        let log = sim.picture().radio_log();
+        assert!(log.iter().all(|e| !matches!(
+            e,
+            RadioEntry::Report(Report {
+                kind: ReportKind::Acknowledged { .. },
+                ..
+            })
+        )));
+        // Say-agains are calls too: they get through garbled or not at all.
+        let history = &sim.history;
+        assert!(history.garbled_calls + history.lost_calls > 0);
+    }
+
+    #[test]
+    fn garbled_reports_lose_parts_but_never_carry_wrong_values() {
+        // Enemies in sight of both squads, lots of interference.
+        let enemies = r#"{ "id": "a", "strength": 3, "start": { "x_m": 30, "y_m": 20 } },
+                         { "id": "b", "strength": 2, "start": { "x_m": 60, "y_m": 30 },
+                           "patrol": [ { "x_m": 90, "y_m": 30 } ], "speed_mm_per_s": 1000 }"#;
+        let mut m = mission(60, "", enemies, false);
+        m.position_report_interval_s = 5;
+        let mut sim = sim_with(&m, Vec::new());
+        run(&mut sim, 2000);
+        let log = sim.picture().radio_log();
+        let history = &sim.history;
+        assert!(!history.unscrambled.is_empty());
+        for u in &history.unscrambled {
+            let RadioEntry::Report(garbled) = &log[u.entry] else {
+                panic!("entry {} is no report", u.entry);
+            };
+            assert!(!garbled.gaps.is_empty());
+            // Fill the gaps of the clear copy the same way: then they must be equal.
+            let mut clear = u.kind.clone();
+            for &gap in &garbled.gaps {
+                clear.blank(gap);
+            }
+            assert_eq!(clear, garbled.kind);
+        }
+    }
+
+    #[test]
+    fn the_drone_link_skips_the_channel() {
+        let mut m = plain();
+        m.drone = Some(crate::mission::DroneSpec {
+            callsign: "Hawk".into(),
+            base: crate::mission::Point { x_m: 0, y_m: 0 },
+            speed_mm_per_s: 10_000,
+            spot_range_m: 80,
+        });
+        m.recon.drone_s_per_point = 240;
+        let mut plan = Plan::suggested(&m);
+        plan.recon.drone_points = 1;
+        let fly = Command::order(
+            "Hawk",
+            Action::SetRoute(vec![Waypoint {
+                name: "Over".into(),
+                pos: Pos::from_metres(100, 0),
+            }]),
+        );
+        let commands = vec![
+            ScheduledCommand::new(Tick(0), halt("Eagle")),
+            ScheduledCommand::new(Tick(0), fly),
+        ];
+        let mut sim = Simulation::new(&m, 1, &plan, commands);
+        let reports = run(&mut sim, 2);
+        assert!(
+            reports
+                .iter()
+                .any(|r| r.from == "Hawk" && r.kind == ReportKind::DroneLaunched),
+            "launched at once although Control is on air for Eagle"
+        );
+    }
+
+    #[test]
+    fn a_report_request_is_answered_with_a_sitrep() {
+        let m = plain();
+        let ask = Command::order("Eagle", Action::Report);
+        let mut sim = sim_with(&m, vec![ScheduledCommand::new(Tick(0), ask)]);
+        let reports = run(&mut sim, 200);
+        let sitrep = reports
+            .iter()
+            .find(|r| matches!(r.kind, ReportKind::Sitrep { .. }))
+            .expect("a sitrep");
+        // Order 4 s + radio delay + answer 5 s: well after it was asked.
+        assert!(sitrep.received >= Tick(90));
+        let fix = sim.picture().unit("Eagle").unwrap().last_position.unwrap();
+        assert_eq!(fix.tick, sitrep.tick);
+        let order = sim
+            .picture()
+            .unit("Eagle")
+            .unwrap()
+            .last_order
+            .clone()
+            .unwrap();
+        assert_eq!(order.state, OrderState::Acknowledged);
+    }
+
+    fn enemy_at(x: i64, y: i64) -> String {
+        format!(r#"{{ "id": "e{x}", "strength": 2, "start": {{ "x_m": {x}, "y_m": {y} }} }}"#)
+    }
+
+    fn stress_points(sim: &Simulation, unit: usize) -> u32 {
+        sim.world.units[unit].stress / 1000
+    }
+
+    #[test]
+    fn a_new_contact_stresses_by_experience() {
+        // One group 47 m from both squads: seen at once, but not "near" (40 m).
+        let m = mission(0, "", &enemy_at(40, 25), true);
+        let mut plan = Plan::suggested(&m);
+        for s in &mut plan.squads {
+            s.route.clear();
+        }
+        let mut sim = Simulation::new(&m, 1, &plan, Vec::new());
+        sim.step();
+        assert_eq!(stress_points(&sim, 0), 10, "15 x 70 %");
+        assert_eq!(stress_points(&sim, 1), 19, "15 x 130 %");
+    }
+
+    #[test]
+    fn stress_rises_near_the_enemy_and_falls_in_quiet() {
+        let m = mission(0, "", &enemy_at(10, 0), true);
+        let mut plan = Plan::suggested(&m);
+        for s in &mut plan.squads {
+            s.route.clear();
+        }
+        let mut sim = Simulation::new(&m, 1, &plan, Vec::new());
+        run(&mut sim, 600);
+        // 60 s within 40 m at 1 point/s x 70 %, plus the contact.
+        assert!(stress_points(&sim, 0) >= 50, "{}", stress_points(&sim, 0));
+        run(&mut sim, 6000);
+        assert_eq!(
+            sim.world.units[0].stress,
+            crate::world::STRESS_MAX,
+            "capped at 100"
+        );
+        assert_eq!(sim.world.tone(0), Tone::Shaken);
+        // Away from the enemy (far east) it calms down, 1 point per 10 s.
+        sim.world.units[0].pos = Pos::from_metres(900, 0);
+        run(&mut sim, 100);
+        assert_eq!(stress_points(&sim, 0), 99);
+    }
+
+    #[test]
+    fn without_a_stress_model_nobody_gets_stressed() {
+        let m = mission(0, "", &enemy_at(10, 0), false);
+        let mut sim = sim_with(&m, Vec::new());
+        run(&mut sim, 600);
+        assert!(sim.world.units.iter().all(|u| u.stress == 0));
+    }
+
+    #[test]
+    fn a_shaken_squad_takes_cover_reports_vaguely_and_moves_on_when_calm() {
+        // A group comes into sight at 50 m while Eagle walks east.
+        let m = mission(0, "", &enemy_at(100, 0), true);
+        let mut sim = sim_with(&m, Vec::new());
+        sim.world.units[0].stress = 80_000;
+        let mut cover = None;
+        for _ in 0..1000 {
+            for r in sim.step() {
+                if let ReportKind::TakingCover { .. } = r.kind {
+                    cover = Some(r);
+                }
+            }
+            if cover.is_some() {
+                break;
+            }
+        }
+        let cover = cover.expect("takes cover");
+        assert_eq!(cover.tone, Tone::Shaken);
+        assert!(sim.world.units[0].halted && sim.world.units[0].pinned);
+        let contacts: Vec<&Report> = sim
+            .picture()
+            .radio_log()
+            .iter()
+            .filter_map(|e| match e {
+                RadioEntry::Report(r) if matches!(r.kind, ReportKind::Contact { .. }) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            contacts
+                .iter()
+                .all(|r| matches!(r.kind, ReportKind::Contact { strength: None, .. }))
+        );
+        // Move the enemy away: Eagle calms down and walks on by itself.
+        sim.world.enemies[0].pos = Pos::from_metres(5000, 5000);
+        sim.world.units[0].stress = 40_500;
+        let reports = run(&mut sim, 100);
+        assert!(reports.iter().any(|r| r.kind == ReportKind::MovingOn));
+        assert!(!sim.world.units[0].halted && !sim.world.units[0].pinned);
+    }
+
+    #[test]
+    fn hasty_countermands_cost_trust_until_orders_need_confirming() {
+        let m = mission(0, "", "", true);
+        let order =
+            |k: u64, a: Action| ScheduledCommand::new(Tick(k * 100), Command::order("Eagle", a));
+        let commands = vec![
+            order(0, Action::Halt),
+            order(1, Action::Resume), // countermand: 70
+            order(2, Action::Halt),   // countermand: 40
+            order(3, Action::Resume), // doubted
+            order(4, Action::Resume), // same again: confirmed
+        ];
+        let mut sim = sim_with(&m, commands);
+        let reports = run(&mut sim, 600);
+        let kinds: Vec<&ReportKind> = reports.iter().map(|r| &r.kind).collect();
+        let confirm = ReportKind::ConfirmOrder {
+            action: ActionKind::Resume,
+        };
+        assert!(kinds.contains(&&confirm), "{kinds:?}");
+        assert!(!sim.world.units[0].halted, "confirmed resume carried out");
+        assert_eq!(
+            sim.world.units[0].trust, 10,
+            "third countermand on confirming"
+        );
+    }
+
+    #[test]
+    fn after_an_alarm_the_nearest_patrol_searches_the_spot() {
+        // A static group 15 m ahead raises the alarm; a patrol far away comes to search.
+        let enemies = r#"{ "id": "post", "strength": 2, "start": { "x_m": 25, "y_m": 0 } },
+            { "id": "walker", "strength": 2, "start": { "x_m": 100, "y_m": 100 },
+              "patrol": [ { "x_m": 200, "y_m": 100 } ], "speed_mm_per_s": 2000 }"#;
+        let mut m = mission(0, "", enemies, true);
+        m.enemy_detect_range_m = 20;
+        m.alarm_search_s = 120;
+        m.alarm_detect_bonus_pct = 50;
+        let mut sim = sim_with(&m, Vec::new());
+        run(&mut sim, 60);
+        assert!(sim.world.alarm.is_some());
+        let spot = sim.world.alarm_pos.unwrap();
+        assert!(sim.world.enemies[0].search.is_none(), "static groups stay");
+        let Some(Search { centre, .. }) = sim.world.enemies[1].search else {
+            panic!("the patrol searches");
+        };
+        assert_eq!(centre, spot);
+        // Alarm: +25 x 70 % on top of the contact.
+        assert!(stress_points(&sim, 0) >= 27);
+        run(&mut sim, 1000);
+        let walker = sim.world.enemies[1].pos;
+        assert!(
+            walker.distance_to(spot) <= 26_000,
+            "circles the spot: {walker:?}"
+        );
+        run(&mut sim, 600);
+        assert!(
+            sim.world.enemies[1].search.is_none(),
+            "gives up after 2 min"
+        );
+    }
+
+    #[test]
+    fn the_history_records_stress_and_markers() {
+        let m = mission(0, "", &enemy_at(45, 25), true);
+        let mut sim = sim_with(
+            &m,
+            vec![ScheduledCommand::new(
+                Tick(0),
+                Command::Codeword {
+                    word: Codeword::Anchor,
+                },
+            )],
+        );
+        run(&mut sim, 301);
+        let h = &sim.history;
+        assert_eq!(h.stress.len(), 2);
+        assert_eq!(h.stress[0].samples.len(), 4, "one sample every 10 s");
+        assert!(h.markers.iter().any(|m| m.kind == MarkerKind::Codeword));
+        assert!(h.markers.iter().any(|m| m.kind == MarkerKind::Contact));
     }
 }

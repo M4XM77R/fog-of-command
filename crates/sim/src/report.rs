@@ -17,6 +17,112 @@ pub struct Report {
     pub tick: Tick,
     pub received: Tick,
     pub kind: ReportKind,
+    /// How the sender sounds. Follows from their stress, never states it.
+    pub tone: Tone,
+    /// Parts Control could not make out. Their values in `kind` are blanked
+    /// (architecture rule 1: a garbled value never reaches the UI).
+    pub gaps: Vec<Gap>,
+}
+
+/// How a squad sounds on the radio (DESIGN.md: stress makes reports short and vague).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Calm,
+    Tense,
+    Shaken,
+}
+
+/// A part of a report lost to interference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gap {
+    /// The whole call: Control heard the sender, nothing else.
+    All,
+    Position,
+    Strength,
+    Persons,
+    Armed,
+    /// Name of a waypoint, phase line or building.
+    Name,
+}
+
+impl Report {
+    pub fn missing(&self, gap: Gap) -> bool {
+        self.gaps.contains(&gap) || self.gaps.contains(&Gap::All)
+    }
+
+    /// Unreadable as a whole.
+    pub fn unreadable(&self) -> bool {
+        self.gaps.contains(&Gap::All)
+    }
+}
+
+impl ReportKind {
+    /// Parts interference can take out of this report. Empty: it is either
+    /// heard or not heard at all.
+    pub(crate) fn gap_candidates(&self) -> &'static [Gap] {
+        match self {
+            ReportKind::Position(_) | ReportKind::Sitrep { .. } => &[Gap::Position],
+            ReportKind::WaypointReached { .. } => &[Gap::Position, Gap::Name],
+            ReportKind::Contact { .. } => &[Gap::Strength, Gap::Position],
+            ReportKind::Building { .. } => &[Gap::Persons, Gap::Armed],
+            ReportKind::PhaseLine { .. }
+            | ReportKind::ObjectiveSecured { .. }
+            | ReportKind::ObjectiveNotFound { .. }
+            | ReportKind::SecureFailed { .. } => &[Gap::Name],
+            _ => &[],
+        }
+    }
+
+    /// Blanks the value of a gap. Blanked values are never used: the picture
+    /// checks `Report::missing` first.
+    pub(crate) fn blank(&mut self, gap: Gap) {
+        let blank_pos = Pos::new(0, 0);
+        match (self, gap) {
+            (ReportKind::Position(pos), Gap::Position)
+            | (ReportKind::Sitrep { pos, .. }, Gap::Position)
+            | (ReportKind::WaypointReached { pos, .. }, Gap::Position)
+            | (ReportKind::Contact { pos, .. }, Gap::Position) => *pos = blank_pos,
+            (ReportKind::Contact { strength, .. }, Gap::Strength) => *strength = None,
+            (ReportKind::Building { persons, .. }, Gap::Persons) => *persons = None,
+            (ReportKind::Building { armed, .. }, Gap::Armed) => *armed = None,
+            (ReportKind::WaypointReached { waypoint: name, .. }, Gap::Name)
+            | (ReportKind::PhaseLine { line: name }, Gap::Name)
+            | (ReportKind::ObjectiveSecured { building: name }, Gap::Name)
+            | (ReportKind::ObjectiveNotFound { building: name }, Gap::Name)
+            | (ReportKind::SecureFailed { building: name, .. }, Gap::Name) => name.clear(),
+            (kind, Gap::All) => *kind = ReportKind::Unreadable,
+            _ => {}
+        }
+    }
+
+    /// Urgent calls go before routine ones on the channel.
+    pub(crate) fn is_flash(&self) -> bool {
+        matches!(
+            self,
+            ReportKind::Contact { .. }
+                | ReportKind::Compromised
+                | ReportKind::ObjectiveSecured { .. }
+                | ReportKind::ObjectiveNotFound { .. }
+                | ReportKind::TakingCover { .. }
+        )
+    }
+
+    /// How long the call takes on the channel, in seconds.
+    pub(crate) fn airtime_s(&self) -> u64 {
+        match self {
+            ReportKind::Acknowledged { .. }
+            | ReportKind::CodewordReceived(_)
+            | ReportKind::SayAgain
+            | ReportKind::ConfirmOrder { .. } => 1,
+            ReportKind::Contact { .. } => 4,
+            ReportKind::Building { .. } => 3,
+            ReportKind::Sitrep { .. } => 5,
+            _ => 2,
+        }
+    }
 }
 
 /// Why securing a building did not work.
@@ -98,6 +204,27 @@ pub enum ReportKind {
     DroneLanded,
     /// The drone has no flight time left.
     DroneUnavailable,
+    /// The unit could not make out Control's last call and did nothing.
+    SayAgain,
+    /// The unit doubts the order (low trust) and waits until Control sends it again.
+    ConfirmOrder {
+        action: ActionKind,
+    },
+    /// Answer to a `Report` request: where, whether on the move, whether it has
+    /// the objective with it.
+    Sitrep {
+        pos: Pos,
+        moving: bool,
+        escorting: bool,
+    },
+    /// Shaken by a new contact, the squad goes to ground on its own.
+    TakingCover {
+        contact: u32,
+    },
+    /// Calm again after taking cover: the squad moves on.
+    MovingOn,
+    /// Garbled beyond recognition. Only ever a blanked report (`Gap::All`).
+    Unreadable,
 }
 
 impl fmt::Display for Report {
@@ -166,7 +293,29 @@ impl fmt::Display for Report {
             ReportKind::DroneReturning => write!(f, "DRONE RETURNING"),
             ReportKind::DroneLanded => write!(f, "DRONE LANDED"),
             ReportKind::DroneUnavailable => write!(f, "DRONE UNAVAILABLE"),
+            ReportKind::SayAgain => write!(f, "SAY AGAIN"),
+            ReportKind::ConfirmOrder { action } => write!(f, "CONFIRM {action:?}?"),
+            ReportKind::Sitrep {
+                pos,
+                moving,
+                escorting,
+            } => write!(
+                f,
+                "SITREP at {pos}, {}{}",
+                if *moving { "moving" } else { "static" },
+                if *escorting { ", with objective" } else { "" }
+            ),
+            ReportKind::TakingCover { contact } => write!(f, "TAKING COVER (C{contact})"),
+            ReportKind::MovingOn => write!(f, "MOVING ON"),
+            ReportKind::Unreadable => write!(f, "~~~ unreadable ~~~"),
+        }?;
+        if !self.gaps.is_empty() && !self.unreadable() {
+            write!(f, " [garbled: {:?}]", self.gaps)?;
         }
+        if self.tone != Tone::Calm {
+            write!(f, " ({:?})", self.tone)?;
+        }
+        Ok(())
     }
 }
 
@@ -180,6 +329,8 @@ mod tests {
             tick: Tick(tick),
             received: Tick(received),
             kind,
+            tone: Tone::Calm,
+            gaps: Vec::new(),
         }
     }
 

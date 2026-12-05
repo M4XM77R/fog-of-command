@@ -3,7 +3,7 @@
   // plus the code words for all units.
   import { game } from "../game.svelte";
   import { t } from "../i18n";
-  import { wordText } from "../text";
+  import { orderText, wordText } from "../text";
   import { PLANNABLE_CODEWORDS } from "../types";
   import type { Action, Codeword, Command, PlayerPicture, Pos, Waypoint } from "../types";
 
@@ -13,7 +13,7 @@
     mapPoints = $bindable(),
   }: { picture: PlayerPicture; selected: string | null; mapPoints: Pos[] } = $props();
 
-  type Kind = "halt" | "resume" | "advance" | "secure";
+  type Kind = "halt" | "resume" | "advance" | "secure" | "report";
 
   let kind = $state<Kind>("advance");
   /** `p:<name>` for a known place, `map` for the points marked on the map. */
@@ -28,7 +28,17 @@
 
   const unit = $derived(picture.units.find((u) => u.callsign === selected) ?? null);
   const kinds = $derived<Kind[]>(
-    unit?.kind === "squad" ? ["halt", "resume", "advance", "secure"] : ["halt", "resume", "advance"],
+    unit?.kind === "squad"
+      ? ["halt", "resume", "advance", "secure", "report"]
+      : ["halt", "resume", "advance", "report"],
+  );
+
+  /** Control's own calls still waiting for the channel, with their text. */
+  const outbox = $derived(
+    picture.channel.outbox.map((call) => {
+      const entry = game.radioLog.find((e) => e.type === "order" && e.call === call);
+      return { call, text: entry?.type === "order" ? orderText(entry.command) : `#${call}` };
+    }),
   );
 
   // Places the player knows: their own waypoints, buildings and the pickup point.
@@ -75,6 +85,8 @@
         return route ? { type: "set_route", data: route } : null;
       case "secure":
         return building ? { type: "secure", data: building } : null;
+      case "report":
+        return { type: "report" };
     }
   });
 
@@ -169,6 +181,18 @@
     <button class="send" disabled={!command || sending} onclick={send}>{t("cmd.send")}</button>
   </div>
 
+  {#if outbox.length > 0}
+    <div class="outbox">
+      <h2>{t("cmd.outbox")}</h2>
+      {#each outbox as o (o.call)}
+        <span class="call mono">
+          … {o.text}
+          <button onclick={() => game.send({ type: "withdraw", call: o.call })} title={t("cmd.withdraw")}>✕</button>
+        </span>
+      {/each}
+    </div>
+  {/if}
+
   <div class="words" role="group" aria-label={t("cmd.words")}>
     <h2>{t("cmd.words")}</h2>
     {#each PLANNABLE_CODEWORDS as w (w)}
@@ -188,6 +212,7 @@
     padding: 10px 16px;
   }
   .order,
+  .outbox,
   .words {
     display: flex;
     align-items: center;
@@ -196,6 +221,15 @@
   }
   .words {
     gap: 8px;
+  }
+  .outbox {
+    gap: 8px;
+    font-size: 12px;
+    color: var(--unknown);
+  }
+  .call button {
+    padding: 0 6px;
+    margin-left: 4px;
   }
   h2 {
     margin: 0;

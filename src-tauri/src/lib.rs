@@ -10,13 +10,12 @@ mod session;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use sim::{Command, Mission, Plan};
+use sim::{Command, Mission, Plan, ReplayFrame, Tick};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use session::{Phase, Session, SessionError, View};
 
 const DEFAULT_MISSION: &str = include_str!("../../missions/nachtlicht.json");
-const DEFAULT_SEED: u64 = 42;
 /// One tick of game time in real time (1:1).
 const TICK: Duration = Duration::from_millis(100);
 const UPDATE_EVENT: &str = "sim://update";
@@ -64,15 +63,37 @@ fn start_mission(plan: Plan, state: State<'_, Shared>) -> Result<View, SessionEr
     Ok(session.view())
 }
 
+/// Back to the start: the same night again (`same_seed`) or a new one.
 #[tauri::command]
-fn restart(state: State<'_, Shared>) -> View {
+fn restart(same_seed: bool, state: State<'_, Shared>) -> View {
     let mut session = lock(&state);
-    session.restart();
+    let seed = if same_seed {
+        session.seed()
+    } else {
+        fresh_seed()
+    };
+    session.restart(seed);
     session.view()
 }
 
+/// One moment of the finished run with the truth (debrief only).
+#[tauri::command]
+fn replay_frame(tick: Tick, state: State<'_, Shared>) -> Result<ReplayFrame, SessionError> {
+    lock(&state).replay_frame(tick)
+}
+
+/// A new seed for every run, from the clock. The simulation itself never reads
+/// the clock (architecture rule 2): the seed is all it gets.
+fn fresh_seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    // Keep it short enough to read off the screen and type into FOG_SEED.
+    (nanos % 1_000_000) as u64
+}
+
 /// Mission from `FOG_MISSION` (path to a JSON file), else "Nightlight".
-/// Seed from `FOG_SEED`, else 42.
+/// Seed from `FOG_SEED` for the first run, else a fresh one.
 fn load_session() -> Result<Session, String> {
     let json = match std::env::var("FOG_MISSION") {
         Ok(path) => std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?,
@@ -81,7 +102,7 @@ fn load_session() -> Result<Session, String> {
     let mission = Mission::from_json(&json).map_err(|e| format!("invalid mission: {e}"))?;
     let seed = match std::env::var("FOG_SEED") {
         Ok(s) => s.parse().map_err(|e| format!("FOG_SEED {s:?}: {e}"))?,
-        Err(_) => DEFAULT_SEED,
+        Err(_) => fresh_seed(),
     };
     Ok(Session::new(mission, seed))
 }
@@ -122,7 +143,8 @@ pub fn run() {
             set_speed,
             set_plan,
             start_mission,
-            restart
+            restart,
+            replay_frame
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -9,16 +9,40 @@ use rand_chacha::rand_core::RngCore;
 use crate::command::{Action, Codeword, CodewordOrder};
 use crate::geom::{Pos, Tick, Waypoint, segments_cross};
 use crate::intel::Reliability;
-use crate::mission::{BuildingSpec, EnemySpec, Mission};
+use crate::mission::{BuildingSpec, EnemySpec, Mission, StressSpec};
 use crate::picture::UnitKind;
 use crate::plan::{ContactRule, Pace, Plan, SquadPlan};
-use crate::report::{ReportKind, SecureFailure};
+use crate::report::{ReportKind, SecureFailure, Tone};
 
 /// Reports caused by one step, by unit index.
 pub(crate) type Outbox = Vec<(usize, ReportKind)>;
 
 /// A drone heads home when its flight time drops to the time it needs plus this.
 const DRONE_RESERVE: Tick = Tick::from_secs(10);
+
+/// Stress is kept in thousandths of a point: 0 to 100 points.
+pub(crate) const STRESS_MAX: u32 = 100_000;
+const POINT: u32 = 1000;
+/// From here a squad sounds tense, from `SHAKEN` shaken (in points).
+const TENSE: u32 = 40;
+const SHAKEN: u32 = 70;
+
+/// Trust in Control, 0 to 100. Below `DOUBT` a squad wants orders confirmed.
+const TRUST_START: u32 = 100;
+const DOUBT: u32 = 50;
+/// Trust lost by an order that takes back one given less than `COUNTERMAND` ago.
+const COUNTERMAND_COST: u32 = 30;
+const COUNTERMAND: Tick = Tick::from_secs(60);
+/// Trust regained per minute without a countermand.
+const TRUST_PER_MIN: u32 = 5;
+/// A doubted order counts as confirmed when sent again within this time.
+const CONFIRM_WINDOW: Tick = Tick::from_secs(60);
+
+/// A searching enemy walks a circle of this radius (mm) around the alarm spot.
+const SEARCH_RADIUS: i64 = 25_000;
+const SEARCH_POINTS: usize = 8;
+/// A compromised squad spotted again costs stress at most this often.
+const SPOTTED_AGAIN: Tick = Tick::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorldState {
@@ -40,6 +64,13 @@ pub(crate) struct WorldState {
     pub aborting: bool,
     pub rule_violations: u32,
     pub civilians_endangered: bool,
+    /// Where the alarm was raised.
+    pub alarm_pos: Option<Pos>,
+    /// Places without radio contact.
+    dead_zones: Vec<(Pos, i64)>,
+    stress: Option<StressSpec>,
+    search_time: Tick,
+    alarm_detect_bonus_pct: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +96,16 @@ pub(crate) struct Enemy {
     next: usize,
     /// Speed in mm per tick.
     speed: i64,
+    /// After an alarm: searching around a spot until a tick.
+    pub search: Option<Search>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Search {
+    pub centre: Pos,
+    pub until: Tick,
+    /// Next point on the search circle. `None`: still on the way to the centre.
+    point: Option<usize>,
 }
 
 /// What a unit remembers about one enemy group it has seen.
@@ -118,6 +159,20 @@ pub(crate) struct Unit {
     pub airborne: bool,
     returning: bool,
     base: Pos,
+    /// In thousandths of a point (see `STRESS_MAX`). Squads only.
+    pub stress: u32,
+    /// Percent of every stress gain the squad takes (experience).
+    stress_factor: u32,
+    pub trust: u32,
+    /// Last immediate order carried out, for spotting countermands.
+    last_order: Option<(Tick, Action)>,
+    /// Order the squad wants confirmed (low trust), and when it came.
+    doubt: Option<(Tick, Action)>,
+    /// Went to ground on its own (shaken), until calm or ordered.
+    pub pinned: bool,
+    /// Since when the unit is in a dead zone.
+    cut_off_since: Option<Tick>,
+    last_spotted: Option<Tick>,
 }
 
 impl WorldState {
@@ -162,6 +217,14 @@ impl WorldState {
             airborne: false,
             returning: false,
             base: pos,
+            stress: 0,
+            stress_factor: 100,
+            trust: TRUST_START,
+            last_order: None,
+            doubt: None,
+            pinned: false,
+            cut_off_since: None,
+            last_spotted: None,
         };
 
         let mut units = Vec::new();
@@ -182,6 +245,7 @@ impl WorldState {
             unit.fallback = p.fallback.clone();
             unit.waiting = p.on_codeword.clone();
             unit.anchor.name = "Start".into();
+            unit.stress_factor = spec.stress_factor_pct;
             units.push(unit);
         }
         if let Some(d) = mission
@@ -234,7 +298,119 @@ impl WorldState {
             aborting: false,
             rule_violations: 0,
             civilians_endangered: false,
+            alarm_pos: None,
+            dead_zones: mission
+                .radio
+                .iter()
+                .flat_map(|r| r.dead_zones.iter().map(|z| (z.centre(), z.radius())))
+                .collect(),
+            stress: mission.stress.clone(),
+            search_time: Tick::from_secs(mission.alarm_search_s),
+            alarm_detect_bonus_pct: mission.alarm_detect_bonus_pct.max(0),
         }
+    }
+
+    pub fn in_dead_zone(&self, pos: Pos) -> bool {
+        self.dead_zones
+            .iter()
+            .any(|&(c, r)| c.distance_to(pos) <= r)
+    }
+
+    /// How the unit sounds on the radio.
+    pub fn tone(&self, unit: usize) -> Tone {
+        tone_of(self.units[unit].stress)
+    }
+
+    /// Adds stress to a squad, scaled by its experience. No stress model: nothing.
+    fn stress(&mut self, unit: usize, points: u32) {
+        stress_unit(&mut self.units[unit], self.stress.is_some(), points);
+    }
+
+    /// Raises the alarm (once): every squad is told, and the nearest moving enemy
+    /// group goes to search the spot.
+    fn raise_alarm(&mut self, now: Tick, pos: Pos) {
+        if self.alarm.is_some() {
+            return;
+        }
+        self.alarm = Some(now);
+        self.alarm_pos = Some(pos);
+        let gain = self.stress.as_ref().map_or(0, |s| s.alarm);
+        for i in 0..self.units.len() {
+            if self.units[i].kind == UnitKind::Squad {
+                self.stress(i, gain);
+            }
+        }
+        if self.search_time.0 == 0 {
+            return;
+        }
+        let searcher = self
+            .enemies
+            .iter_mut()
+            .filter(|e| e.speed > 0)
+            .min_by_key(|e| e.pos.distance_to(pos));
+        if let Some(enemy) = searcher {
+            enemy.search = Some(Search {
+                centre: pos,
+                until: Tick(now.0 + self.search_time.0),
+                point: None,
+            });
+        }
+    }
+
+    /// The unit could not make out Control's call.
+    pub fn say_again(&mut self, unit: usize) -> ReportKind {
+        let gain = self.stress.as_ref().map_or(0, |s| s.say_again);
+        self.stress(unit, gain);
+        ReportKind::SayAgain
+    }
+
+    /// Once per tick: stress from enemies close by and from being cut off, calm
+    /// otherwise; trust comes back slowly. A pinned squad that calms down moves on.
+    pub fn update_stress(&mut self, now: Tick) -> Outbox {
+        let mut out = Outbox::new();
+        let Some(spec) = self.stress.clone() else {
+            return out;
+        };
+        let near = spec.near_m.max(0) * 1000;
+        for i in 0..self.units.len() {
+            if self.units[i].kind != UnitKind::Squad {
+                continue;
+            }
+            let pos = self.units[i].pos;
+            let cut_off = self.in_dead_zone(pos);
+            let unit = &mut self.units[i];
+            if cut_off {
+                unit.cut_off_since.get_or_insert(now);
+            } else {
+                unit.cut_off_since = None;
+            }
+            let long_cut_off = unit
+                .cut_off_since
+                .is_some_and(|since| now.0 >= since.0 + Tick::from_secs(spec.cut_off_after_s).0);
+            let threatened = self.enemies.iter().any(|e| e.pos.distance_to(pos) <= near);
+            let mut gain = 0;
+            if threatened {
+                gain += spec.near_per_s * POINT / Tick::PER_SECOND as u32;
+            }
+            if long_cut_off {
+                gain += spec.cut_off_per_10s * POINT / (10 * Tick::PER_SECOND as u32);
+            }
+            if gain > 0 {
+                unit.stress = (unit.stress + gain * unit.stress_factor / 100).min(STRESS_MAX);
+            } else {
+                let calm = spec.calm_per_10s * POINT / (10 * Tick::PER_SECOND as u32);
+                unit.stress = unit.stress.saturating_sub(calm);
+            }
+            if now.0 > 0 && now.0 % Tick::from_secs(60).0 == 0 {
+                unit.trust = (unit.trust + TRUST_PER_MIN).min(TRUST_START);
+            }
+            if unit.pinned && unit.stress < TENSE * POINT {
+                unit.pinned = false;
+                unit.halted = false;
+                out.push((i, ReportKind::MovingOn));
+            }
+        }
+        out
     }
 
     pub fn unit_index(&self, callsign: &str) -> Option<usize> {
@@ -249,6 +425,21 @@ impl WorldState {
         action: Action,
         on: Option<Codeword>,
     ) -> Vec<ReportKind> {
+        if action == Action::Report {
+            let unit = &self.units[unit];
+            return vec![ReportKind::Sitrep {
+                pos: unit.pos,
+                moving: unit.is_moving() && unit.securing.is_none(),
+                escorting: unit.escorting,
+            }];
+        }
+        // Trust belongs to the human side of the squads: only with a stress model.
+        let human = self.stress.is_some() && self.units[unit].kind == UnitKind::Squad;
+        if on.is_none() && human {
+            if let Some(doubt) = self.doubts(now, unit, &action) {
+                return vec![doubt];
+            }
+        }
         let mut out = vec![ReportKind::Acknowledged {
             action: action.kind(),
             on,
@@ -259,19 +450,55 @@ impl WorldState {
                 waiting.retain(|o| o.codeword != codeword);
                 waiting.push(CodewordOrder { codeword, action });
             }
-            None => out.extend(self.execute(now, unit, action)),
+            None => {
+                let u = &mut self.units[unit];
+                if human {
+                    let countermand = u
+                        .last_order
+                        .as_ref()
+                        .is_some_and(|(at, last)| now.0 < at.0 + COUNTERMAND.0 && *last != action);
+                    if countermand {
+                        u.trust = u.trust.saturating_sub(COUNTERMAND_COST);
+                    }
+                    u.last_order = Some((now, action.clone()));
+                }
+                u.pinned = false;
+                out.extend(self.execute(now, unit, action));
+            }
         }
         out
     }
 
-    /// A code word for everyone. Squads always confirm it, the drone only when it
-    /// has an order for it. The post does not take orders.
-    pub fn codeword(&mut self, now: Tick, word: Codeword) -> Outbox {
-        let mut out = Outbox::new();
+    /// With low trust, a squad asks Control to confirm an order before acting on it.
+    /// Sending the same order again within a minute confirms it.
+    fn doubts(&mut self, now: Tick, unit: usize, action: &Action) -> Option<ReportKind> {
+        let u = &mut self.units[unit];
+        if u.trust >= DOUBT {
+            u.doubt = None;
+            return None;
+        }
+        let confirmed = u
+            .doubt
+            .as_ref()
+            .is_some_and(|(at, a)| a == action && now.0 <= at.0 + CONFIRM_WINDOW.0);
+        if confirmed {
+            u.doubt = None;
+            return None;
+        }
+        u.doubt = Some((now, action.clone()));
+        Some(ReportKind::ConfirmOrder {
+            action: action.kind(),
+        })
+    }
+
+    /// A code word reaches one unit. Squads always confirm it, the drone only when
+    /// it has an order for it. The post does not take orders.
+    pub fn codeword_for(&mut self, now: Tick, i: usize, word: Codeword) -> Vec<ReportKind> {
+        let mut out = Vec::new();
         if word == Codeword::Abort {
             self.aborting = true;
         }
-        for i in 0..self.units.len() {
+        {
             let unit = &mut self.units[i];
             let order = unit
                 .waiting
@@ -280,7 +507,10 @@ impl WorldState {
                 .map(|p| unit.waiting.remove(p));
             let squad = unit.kind == UnitKind::Squad;
             if squad || order.is_some() {
-                out.push((i, ReportKind::CodewordReceived(word)));
+                out.push(ReportKind::CodewordReceived(word));
+            }
+            if squad {
+                unit.pinned = false;
             }
             if word == Codeword::Abort && squad {
                 let route = if unit.fallback.is_empty() {
@@ -294,9 +524,7 @@ impl WorldState {
                 unit.route = route;
                 unit.next = 0;
             } else if let Some(order) = order {
-                for r in self.execute(now, i, order.action) {
-                    out.push((i, r));
-                }
+                out.extend(self.execute(now, i, order.action));
             }
         }
         out
@@ -329,6 +557,7 @@ impl WorldState {
                 unit.halted = false;
                 Vec::new()
             }
+            (_, Action::Report) => Vec::new(),
             (UnitKind::Drone, Action::SetRoute(route)) => {
                 if unit.returning || (!unit.airborne && unit.flight_left.0 == 0) {
                     return vec![ReportKind::DroneUnavailable];
@@ -433,10 +662,10 @@ impl WorldState {
         out
     }
 
-    /// Moves every enemy group one tick along its patrol.
-    pub fn advance_enemies(&mut self) {
+    /// Moves every enemy group one tick along its patrol, or its search.
+    pub fn advance_enemies(&mut self, now: Tick) {
         for enemy in &mut self.enemies {
-            enemy.advance();
+            enemy.advance(now);
         }
     }
 
@@ -448,6 +677,8 @@ impl WorldState {
     pub fn spot(&mut self, now: Tick, repeat: Tick, rng: &mut ChaCha8Rng) -> Outbox {
         let mut out = Outbox::new();
         let aborting = self.aborting;
+        let stress_model = self.stress.is_some();
+        let contact_stress = self.stress.as_ref().map_or(0, |s| s.new_contact);
         let WorldState {
             units,
             enemies,
@@ -505,12 +736,30 @@ impl WorldState {
                     last_report: now,
                     last_reliability: reliability,
                 });
+                // Stress makes reports vague: a tense squad is further off and
+                // often cannot say how many, a shaken one never can.
+                let tone = tone_of(unit.stress);
+                let error = match tone {
+                    Tone::Calm => reliability.max_position_error(),
+                    _ => reliability.max_position_error() * 3 / 2,
+                };
+                let pos = blur(enemy.pos, error, rng);
+                let mut strength = estimate_strength(enemy.strength, reliability, rng);
+                match tone {
+                    Tone::Calm => {}
+                    Tone::Tense => {
+                        if reliability != Reliability::Confirmed && rng.next_u32() % 2 == 0 {
+                            strength = None;
+                        }
+                    }
+                    Tone::Shaken => strength = None,
+                }
                 out.push((
                     i,
                     ReportKind::Contact {
                         contact: label,
-                        pos: blur(enemy.pos, reliability.max_position_error(), rng),
-                        strength: estimate_strength(enemy.strength, reliability, rng),
+                        pos,
+                        strength,
                         reliability,
                     },
                 ));
@@ -519,9 +768,17 @@ impl WorldState {
                 }
             }
             let busy = aborting || unit.escorting || unit.securing.is_some();
-            if unit.kind == UnitKind::Squad && !busy {
+            if unit.kind == UnitKind::Squad {
                 for label in new_contacts {
-                    if let Some(r) = unit.act_on_contact(label) {
+                    stress_unit(unit, stress_model, contact_stress);
+                    if busy {
+                        continue;
+                    }
+                    if unit.stress >= SHAKEN * POINT && !unit.pinned {
+                        unit.pinned = true;
+                        unit.halted = true;
+                        out.push((i, ReportKind::TakingCover { contact: label }));
+                    } else if let Some(r) = unit.act_on_contact(label) {
                         out.push((i, r));
                     }
                 }
@@ -559,29 +816,45 @@ impl WorldState {
 
     /// Enemies notice squads close by. The first time a squad is noticed it reports
     /// it, and the first notice raises the alarm.
+    /// After an alarm the enemy is alert and notices squads further away. A squad
+    /// spotted again while compromised takes stress.
     pub fn detect(&mut self, now: Tick) -> Outbox {
         let mut out = Outbox::new();
         if self.detect_range <= 0 {
             return out;
         }
-        for (i, unit) in self.units.iter_mut().enumerate() {
+        let base = if self.alarm.is_some() {
+            self.detect_range * (100 + self.alarm_detect_bonus_pct) / 100
+        } else {
+            self.detect_range
+        };
+        let again = self.stress.as_ref().map_or(0, |s| s.spotted_again);
+        for i in 0..self.units.len() {
+            let unit = &self.units[i];
             if unit.kind != UnitKind::Squad {
                 continue;
             }
             let range = match unit.pace {
-                Pace::Quiet => self.detect_range / 2,
-                Pace::Fast => self.detect_range,
+                Pace::Quiet => base / 2,
+                Pace::Fast => base,
             };
-            let seen = self
-                .enemies
-                .iter()
-                .any(|e| e.pos.distance_to(unit.pos) <= range);
-            if seen {
-                self.alarm.get_or_insert(now);
-                if !unit.compromised {
-                    unit.compromised = true;
-                    out.push((i, ReportKind::Compromised));
-                }
+            let pos = unit.pos;
+            let seen = self.enemies.iter().any(|e| e.pos.distance_to(pos) <= range);
+            if !seen {
+                continue;
+            }
+            self.raise_alarm(now, pos);
+            let unit = &mut self.units[i];
+            if !unit.compromised {
+                unit.compromised = true;
+                unit.last_spotted = Some(now);
+                out.push((i, ReportKind::Compromised));
+            } else if unit
+                .last_spotted
+                .is_none_or(|t| now.0 >= t.0 + SPOTTED_AGAIN.0)
+            {
+                unit.last_spotted = Some(now);
+                self.stress(i, again);
             }
         }
         out
@@ -624,8 +897,9 @@ impl WorldState {
                     ReportKind::ObjectiveSecured { building: name }
                 }
             } else {
-                if !building.objective {
-                    self.alarm.get_or_insert(now);
+                let (objective, pos) = (building.objective, building.pos());
+                if !objective {
+                    self.raise_alarm(now, pos);
                 }
                 ReportKind::ObjectiveNotFound { building: name }
             };
@@ -643,6 +917,45 @@ impl WorldState {
     pub fn squads(&self) -> impl Iterator<Item = &Unit> {
         self.units.iter().filter(|u| u.kind == UnitKind::Squad)
     }
+}
+
+/// The tone that goes with a stress level.
+fn tone_of(stress: u32) -> Tone {
+    if stress >= SHAKEN * POINT {
+        Tone::Shaken
+    } else if stress >= TENSE * POINT {
+        Tone::Tense
+    } else {
+        Tone::Calm
+    }
+}
+
+/// Adds `points` of stress, scaled by the unit's experience, if the mission has stress.
+fn stress_unit(unit: &mut Unit, enabled: bool, points: u32) {
+    if enabled && unit.kind == UnitKind::Squad {
+        let gain = points * POINT * unit.stress_factor / 100;
+        unit.stress = (unit.stress + gain).min(STRESS_MAX);
+    }
+}
+
+/// Point `k` of the search circle, starting east, counter-clockwise.
+fn search_point(centre: Pos, k: usize) -> Pos {
+    // cos/sin of k * 45 degrees, in thousandths.
+    const UNIT: [(i64, i64); SEARCH_POINTS] = [
+        (1000, 0),
+        (707, 707),
+        (0, 1000),
+        (-707, 707),
+        (-1000, 0),
+        (-707, -707),
+        (0, -1000),
+        (707, -707),
+    ];
+    let (c, s) = UNIT[k % SEARCH_POINTS];
+    Pos::new(
+        centre.x + SEARCH_RADIUS * c / 1000,
+        centre.y + SEARCH_RADIUS * s / 1000,
+    )
 }
 
 /// A random point at most `radius` mm away from `pos` (uniform in the disc).
@@ -691,10 +1004,27 @@ impl Enemy {
             circuit,
             next: 1,
             speed: spec.speed_mm_per_s.max(0) / Tick::PER_SECOND as i64,
+            search: None,
         }
     }
 
-    fn advance(&mut self) {
+    fn advance(&mut self, now: Tick) {
+        if let Some(search) = &mut self.search {
+            if now >= search.until {
+                self.search = None;
+            } else {
+                let target = match search.point {
+                    None => search.centre,
+                    Some(k) => search_point(search.centre, k),
+                };
+                let (pos, reached) = self.pos.step_towards(target, self.speed);
+                self.pos = pos;
+                if reached {
+                    search.point = Some(search.point.map_or(0, |k| (k + 1) % SEARCH_POINTS));
+                }
+                return;
+            }
+        }
         if self.circuit.len() < 2 || self.speed == 0 {
             return;
         }
@@ -798,7 +1128,7 @@ mod tests {
     #[test]
     fn enemy_without_patrol_stands_still() {
         let mut e = enemy((5, 5), &[], 1000);
-        e.advance();
+        e.advance(Tick(0));
         assert_eq!(e.pos, Pos::from_metres(5, 5));
     }
 
@@ -808,7 +1138,7 @@ mod tests {
         let mut e = enemy((0, 0), &[(1, 0)], 1000);
         let mut path = Vec::new();
         for _ in 0..25 {
-            e.advance();
+            e.advance(Tick(0));
             path.push(e.pos.x);
         }
         assert_eq!(path[9], 1000, "reaches the patrol point after 10 ticks");

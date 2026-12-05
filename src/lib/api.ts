@@ -1,7 +1,7 @@
 // The only place that talks to the Tauri backend.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Command, Phase, Plan, Update, View } from "./types";
+import type { Command, Phase, Plan, ReplayFrame, Tick, Update, View } from "./types";
 
 export const getView = (): Promise<View> => invoke<View>("get_view");
 
@@ -18,7 +18,11 @@ export const setPlan = (phase: Phase, plan: Plan): Promise<View> =>
 
 export const startMission = (plan: Plan): Promise<View> => invoke<View>("start_mission", { plan });
 
-export const restart = (): Promise<View> => invoke<View>("restart");
+/** Back to the mission: the same night again (`sameSeed`) or a new one. */
+export const restart = (sameSeed: boolean): Promise<View> => invoke<View>("restart", { sameSeed });
+
+/** One moment of the finished run, with the truth. Debrief only. */
+export const replayFrame = (tick: Tick): Promise<ReplayFrame> => invoke<ReplayFrame>("replay_frame", { tick });
 
 export const onUpdate = (handler: (update: Update) => void): Promise<UnlistenFn> =>
   listen<Update>("sim://update", (event) => handler(event.payload));

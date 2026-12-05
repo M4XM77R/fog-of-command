@@ -18,17 +18,20 @@ export interface Waypoint {
 export type Codeword = "anchor" | "lantern" | "granite" | "heron" | "abort";
 export const PLANNABLE_CODEWORDS: Codeword[] = ["anchor", "lantern", "granite", "heron"];
 
-export type ActionKind = "halt" | "resume" | "set_route" | "secure";
+export type ActionKind = "halt" | "resume" | "set_route" | "secure" | "report";
 
 export type Action =
   | { type: "halt" }
   | { type: "resume" }
   | { type: "set_route"; data: Waypoint[] }
-  | { type: "secure"; data: string };
+  | { type: "secure"; data: string }
+  | { type: "report" };
 
 export type Command =
   | { type: "order"; to: string; action: Action; on: Codeword | null }
-  | { type: "codeword"; word: Codeword };
+  | { type: "codeword"; word: Codeword }
+  /** Takes back a call still waiting for the channel. */
+  | { type: "withdraw"; call: number };
 
 export interface CodewordOrder {
   codeword: Codeword;
@@ -76,7 +79,19 @@ export type ReportKind =
   | { type: "drone_launched" }
   | { type: "drone_returning" }
   | { type: "drone_landed" }
-  | { type: "drone_unavailable" };
+  | { type: "drone_unavailable" }
+  | { type: "say_again" }
+  | { type: "confirm_order"; data: { action: ActionKind } }
+  | { type: "sitrep"; data: { pos: Pos; moving: boolean; escorting: boolean } }
+  | { type: "taking_cover"; data: { contact: number } }
+  | { type: "moving_on" }
+  | { type: "unreadable" };
+
+/** How the sender sounds (from their stress; the number itself is never sent). */
+export type Tone = "calm" | "tense" | "shaken";
+
+/** A part of a report lost to interference. Its value in `kind` is blank. */
+export type Gap = "all" | "position" | "strength" | "persons" | "armed" | "name";
 
 export interface Report {
   from: string;
@@ -85,9 +100,14 @@ export interface Report {
   /** When Control got it. */
   received: Tick;
   kind: ReportKind;
+  tone: Tone;
+  gaps: Gap[];
 }
 
-export type RadioEntry = { type: "order"; tick: Tick; command: Command } | ({ type: "report" } & Report);
+export type RadioEntry =
+  | { type: "order"; tick: Tick; call: number; command: Command }
+  | { type: "withdrawn"; tick: Tick; call: number }
+  | ({ type: "report" } & Report);
 
 /** An enemy contact on the map. Intel and sightings are never merged. */
 export interface ContactEntry {
@@ -122,6 +142,8 @@ export interface UnitBrief {
   callsign: string;
   kind: UnitKind;
   start: Pos;
+  /** Squads only: how they cope with stress. */
+  experience: "veteran" | "regular" | "green" | null;
 }
 
 export interface ObjectiveTip {
@@ -145,6 +167,10 @@ export interface Briefing {
   intel: ContactEntry[];
   objective_tips: ObjectiveTip[];
   drone_time: Tick;
+  /** One shared channel: calls take airtime and wait their turn. */
+  radio_net: boolean;
+  /** Known places without radio contact. */
+  dead_zones: Area[];
 }
 
 export type ReportedStatus =
@@ -179,6 +205,27 @@ export interface UnitPicture {
   launched: Tick | null;
   /** Dead-reckoned position from the last fix, route and briefed speed. */
   estimate: Estimate;
+  /** Control's last call to this unit and what became of it. */
+  last_order: OrderStatus | null;
+}
+
+export type OrderState = "waiting" | "sent" | "acknowledged" | "say_again" | "confirm" | "no_ack" | "withdrawn";
+
+export interface OrderStatus {
+  call: number;
+  command: Command;
+  queued: Tick;
+  sent: Tick | null;
+  state: OrderState;
+}
+
+export type Speaker = { type: "control" } | { type: "unit"; data: string } | { type: "static" };
+
+export interface ChannelView {
+  /** Who is talking, and until when. */
+  on_air: [Speaker, Tick] | null;
+  /** Control's own calls waiting for the channel. */
+  outbox: number[];
 }
 
 export interface Estimate {
@@ -209,6 +256,7 @@ export interface PlayerPicture {
   contacts: ContactEntry[];
   buildings: BuildingEntry[];
   objective_secured: boolean;
+  channel: ChannelView;
 }
 
 export interface Recon {
@@ -278,6 +326,49 @@ export interface Debrief {
   buildings: { name: string; pos: Pos; civilians: number; guards: number; objective: boolean }[];
   units: { callsign: string; pos: Pos; compromised: boolean }[];
   intel: { id: string; correct: boolean }[];
+  /** How the night was set up. */
+  variant: string | null;
+  history: History;
+}
+
+export type MarkerKind =
+  | "contact"
+  | "compromised"
+  | "alarm"
+  | "codeword"
+  | "garbled"
+  | "lost"
+  | "taking_cover"
+  | "secured"
+  | "not_found";
+
+export interface Marker {
+  tick: Tick;
+  kind: MarkerKind;
+  unit: string | null;
+}
+
+export interface History {
+  /** One sample every 10 s, in points 0 to 100. */
+  stress: { callsign: string; samples: number[] }[];
+  markers: Marker[];
+  /** Garbled reports in clear; `entry` indexes the radio log. */
+  unscrambled: { entry: number; kind: ReportKind }[];
+  lost_calls: number;
+  garbled_calls: number;
+}
+
+/** One moment of the finished run (debrief only). */
+export interface ReplayFrame {
+  tick: Tick;
+  picture: PlayerPicture;
+  /** Radio log entries Control had by then. */
+  log_len: number;
+  truth: {
+    units: { callsign: string; pos: Pos; compromised: boolean; stress: number; tone: Tone }[];
+    enemies: { pos: Pos; strength: number; searching: boolean }[];
+    alarm: boolean;
+  };
 }
 
 export type Phase = "mission" | "recon" | "planning" | "briefing" | "running" | "debrief";

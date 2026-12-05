@@ -6,6 +6,7 @@
 use serde::Serialize;
 
 use crate::geom::{Pos, Tick};
+use crate::history::History;
 use crate::mission::{IntelClaim, Mission};
 use crate::plan::Plan;
 use crate::world::{Objective, WorldState};
@@ -119,6 +120,10 @@ pub struct Debrief {
     pub buildings: Vec<BuildingTruth>,
     pub units: Vec<UnitTruth>,
     pub intel: Vec<IntelCheck>,
+    /// How the night was set up (mission variant), if the mission has variants.
+    pub variant: Option<String>,
+    /// Stress curves, replay markers, garbled calls in clear.
+    pub history: History,
 }
 
 /// An enemy tip counts as right if a group started within this distance (or
@@ -132,6 +137,7 @@ impl Debrief {
         plan: &Plan,
         outcome: Outcome,
         ended_at: Tick,
+        history: History,
     ) -> Self {
         let compromised = world.squads().filter(|u| u.compromised).count() as u32;
         let time_limit = mission.time_limit();
@@ -255,6 +261,8 @@ impl Debrief {
                 })
                 .collect(),
             intel,
+            variant: mission.variant.clone(),
+            history,
         }
     }
 }

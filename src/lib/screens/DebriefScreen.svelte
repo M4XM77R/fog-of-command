@@ -1,12 +1,25 @@
 <script lang="ts">
   // Phase 6: the truth next to the player's own picture, and the assessment.
+  // With the replay (M5): any moment of the run, truth next to what Control believed.
+  import { onDestroy, untrack } from "svelte";
   import MapView, { type Layer } from "../components/MapView.svelte";
   import RadioLog from "../components/RadioLog.svelte";
+  import { replayFrame } from "../api";
   import { game } from "../game.svelte";
   import { clock, duration } from "../format";
-  import { t } from "../i18n";
+  import { has, t } from "../i18n";
   import { strengthText } from "../intel";
-  import type { Debrief, Detail, Grade, Outcome, PlayerPicture, RadioEntry } from "../types";
+  import type {
+    Debrief,
+    Detail,
+    Grade,
+    MarkerKind,
+    Outcome,
+    PlayerPicture,
+    RadioEntry,
+    ReplayFrame,
+    ReportKind,
+  } from "../types";
   import PhaseBar from "./PhaseBar.svelte";
 
   let {
@@ -19,6 +32,81 @@
   const layers: Layer[] = ["picture", "truth", "both"];
 
   const symbols: Record<Grade, string> = { good: "✓", partial: "~", bad: "✗" };
+
+  // --- Replay ---
+  const SPEEDS = [1, 4, 16];
+  const SAMPLE_TICKS = 100; // stress sample every 10 s
+  let at = $state(untrack(() => debrief.ended_at));
+  let frame = $state<ReplayFrame | null>(null);
+  let playing = $state(false);
+  let speed = $state(4);
+  let loading = $state(false);
+  /** Tick asked for while a request was running: fetched next. */
+  let wanted: number | null = null;
+
+  async function fetchFrame(tick: number) {
+    if (loading) {
+      wanted = tick;
+      return;
+    }
+    loading = true;
+    try {
+      frame = await replayFrame(tick);
+    } catch (e) {
+      game.error = typeof e === "string" ? e : JSON.stringify(e);
+    } finally {
+      loading = false;
+    }
+    if (wanted !== null) {
+      const next = wanted;
+      wanted = null;
+      void fetchFrame(next);
+    }
+  }
+
+  $effect(() => {
+    void fetchFrame(at);
+  });
+
+  const timer = setInterval(() => {
+    if (!playing) return;
+    at = Math.min(debrief.ended_at, at + speed);
+    if (at >= debrief.ended_at) playing = false;
+  }, 100);
+  onDestroy(() => clearInterval(timer));
+
+  function togglePlay() {
+    if (!playing && at >= debrief.ended_at) at = 0;
+    playing = !playing;
+  }
+
+  const unscrambled = $derived(
+    new Map<number, ReportKind>(debrief.history.unscrambled.map((u) => [u.entry, u.kind])),
+  );
+  const shownEntries = $derived(frame ? entries.slice(0, frame.log_len) : entries);
+  const markerSymbol: Record<MarkerKind, string> = {
+    contact: "◆",
+    compromised: "⚠",
+    alarm: "!",
+    codeword: "◎",
+    garbled: "▒",
+    lost: "×",
+    taking_cover: "▼",
+    secured: "★",
+    not_found: "?",
+  };
+  /** The important markers only; garbled and lost calls are counted, not marked. */
+  const markers = $derived(debrief.history.markers.filter((m) => m.kind !== "garbled" && m.kind !== "lost"));
+  const pct = (tick: number) => (100 * tick) / Math.max(1, debrief.ended_at);
+
+  function stressPath(samples: number[]): string {
+    return samples.map((v, i) => `${(i * SAMPLE_TICKS * 100) / Math.max(1, debrief.ended_at)},${100 - v}`).join(" ");
+  }
+
+  function variantText(v: string): string {
+    const key = `variant.${v}`;
+    return has(key) ? t(key) : v;
+  }
 
   function outcomeText(o: Outcome): string {
     return o.type === "failed" ? t(`outcome.failed.${o.reason}`) : t(`outcome.${o.type}`);
@@ -44,8 +132,9 @@
 
 <div class="screen">
   <header>
-    <PhaseBar nextLabel={t("nav.restart")} onnext={() => game.restart()}>
+    <PhaseBar nextLabel={t("nav.restart_new")} onnext={() => game.restart(false)}>
       {#snippet extra()}
+        <button onclick={() => game.restart(true)}>{t("nav.restart_same")}</button>
         <span class="layers" role="group">
           {#each layers as l (l)}
             <button aria-pressed={layer === l} onclick={() => (layer = l)}>{t(`map.layer_${l}`)}</button>
@@ -61,6 +150,13 @@
       {debrief.alarm_at !== null ? t("debrief.alarm", { time: clock(debrief.alarm_at) }) : t("debrief.no_alarm")}
     </p>
 
+    {#if debrief.variant}
+      <p class="dim">{t("debrief.night", { variant: variantText(debrief.variant), seed: game.seed })}</p>
+    {/if}
+    <p class="dim">
+      {t("debrief.radio", { garbled: debrief.history.garbled_calls, lost: debrief.history.lost_calls })}
+    </p>
+
     <h2>{t("debrief.grades")}</h2>
     <table>
       <tbody>
@@ -73,6 +169,23 @@
         {/each}
       </tbody>
     </table>
+
+    {#if debrief.history.stress.length > 0}
+      <h2>{t("debrief.stress")}</h2>
+      <svg class="stress" viewBox="0 0 100 100" preserveAspectRatio="none" aria-label={t("debrief.stress")}>
+        <line class="band" x1="0" x2="100" y1="60" y2="60" />
+        <line class="band" x1="0" x2="100" y1="30" y2="30" />
+        {#each debrief.history.stress as curve, k (curve.callsign)}
+          <polyline class="curve c{k}" points={stressPath(curve.samples)} />
+        {/each}
+        <line class="cursor" x1={pct(at)} x2={pct(at)} y1="0" y2="100" />
+      </svg>
+      <p class="legend dim">
+        {#each debrief.history.stress as curve, k (curve.callsign)}
+          <span class="c{k}">━ {curve.callsign}</span>
+        {/each}
+      </p>
+    {/if}
 
     {#if debrief.intel.length > 0}
       <h2>{t("debrief.intel")}</h2>
@@ -109,9 +222,43 @@
     </ul>
   </aside>
   <main>
-    <MapView briefing={picture.briefing} {picture} {debrief} {layer} time={debrief.ended_at} extent={game.menu?.post_sites.map((s) => s.pos) ?? []} />
+    <MapView
+      briefing={picture.briefing}
+      picture={frame?.picture ?? picture}
+      {debrief}
+      truth={frame?.truth ?? null}
+      {layer}
+      time={frame?.tick ?? debrief.ended_at}
+      extent={game.menu?.post_sites.map((s) => s.pos) ?? []}
+    />
   </main>
-  <aside class="radio"><RadioLog briefing={picture.briefing} {entries} /></aside>
+  <aside class="radio"><RadioLog briefing={picture.briefing} entries={shownEntries} {unscrambled} /></aside>
+  <footer class="replay">
+    <h2>{t("replay.title")}</h2>
+    <button class="play mono" onclick={togglePlay}>{playing ? t("replay.pause") : t("replay.play")}</button>
+    <span class="speeds" role="group">
+      {#each SPEEDS as s (s)}
+        <button class="mono" aria-pressed={speed === s} onclick={() => (speed = s)}>{t("replay.speed", { n: s })}</button>
+      {/each}
+    </span>
+    <div class="timeline">
+      <input type="range" min="0" max={debrief.ended_at} step="10" bind:value={at} aria-label={t("replay.title")} />
+      <div class="marks">
+        {#each markers as m, k (k)}
+          <button
+            class="mark {m.kind}"
+            style="left: {pct(m.tick)}%"
+            title="{clock(m.tick)} · {t(`marker.${m.kind}`)}{m.unit ? ` · ${m.unit}` : ''}"
+            onclick={() => {
+              playing = false;
+              at = m.tick;
+            }}>{markerSymbol[m.kind]}</button
+          >
+        {/each}
+      </div>
+    </div>
+    <span class="mono at">{t("replay.at", { time: clock(at), end: clock(debrief.ended_at) })}</span>
+  </footer>
 </div>
 
 <style>
@@ -119,10 +266,11 @@
     display: grid;
     height: 100%;
     grid-template-columns: minmax(320px, 26%) 1fr minmax(300px, 22%);
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto 1fr auto;
     grid-template-areas:
       "top top top"
-      "side map radio";
+      "side map radio"
+      "replay replay replay";
     gap: 1px;
     background: var(--line);
   }
@@ -199,5 +347,101 @@
   .layers {
     display: flex;
     gap: 4px;
+  }
+  .replay {
+    grid-area: replay;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 16px 14px;
+  }
+  .replay h2 {
+    margin: 0;
+  }
+  .speeds {
+    display: flex;
+    gap: 4px;
+  }
+  .play,
+  .speeds button {
+    padding: 2px 10px;
+  }
+  .timeline {
+    position: relative;
+    flex: 1;
+    padding-bottom: 14px;
+  }
+  .timeline input {
+    width: 100%;
+  }
+  .marks {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -4px;
+    height: 16px;
+  }
+  .mark {
+    position: absolute;
+    transform: translateX(-50%);
+    padding: 0 2px;
+    border: none;
+    background: none;
+    font-size: 11px;
+    line-height: 16px;
+    color: var(--text-dim);
+  }
+  .mark.contact,
+  .mark.compromised,
+  .mark.alarm {
+    color: var(--enemy);
+  }
+  .mark.codeword {
+    color: var(--own);
+  }
+  .mark.secured {
+    color: var(--civilian);
+  }
+  .mark.taking_cover,
+  .mark.not_found {
+    color: var(--unknown);
+  }
+  .at {
+    min-width: 16ch;
+    color: var(--text-dim);
+  }
+  .stress {
+    width: 100%;
+    height: 70px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .stress polyline {
+    fill: none;
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .stress .band {
+    stroke: var(--line);
+    stroke-dasharray: 2 2;
+    vector-effect: non-scaling-stroke;
+  }
+  .stress .cursor {
+    stroke: var(--text-dim);
+    vector-effect: non-scaling-stroke;
+  }
+  .c0 {
+    stroke: var(--own);
+    color: var(--own);
+  }
+  .c1 {
+    stroke: var(--unknown);
+    color: var(--unknown);
+  }
+  .legend {
+    display: flex;
+    gap: 12px;
+    margin: 4px 0 0;
   }
 </style>

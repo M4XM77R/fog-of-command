@@ -1,8 +1,9 @@
 <script lang="ts">
   import { age, duration } from "../format";
   import { t } from "../i18n";
-  import { wordText } from "../text";
-  import type { PlayerPicture, Tick } from "../types";
+  import { game } from "../game.svelte";
+  import { orderText, wordText } from "../text";
+  import type { OrderStatus, PlayerPicture, Tick } from "../types";
   import StatusBadge from "./StatusBadge.svelte";
 
   let {
@@ -17,6 +18,9 @@
     if (grounded) return 0;
     return picture.briefing.drone_time - (time - launched);
   }
+
+  /** The call did not get through, or the unit wants it again. */
+  const needsResend = (o: OrderStatus) => o.state === "say_again" || o.state === "no_ack" || o.state === "confirm";
 </script>
 
 <section>
@@ -57,7 +61,18 @@
       {#if unit.waiting.length > 0}
         <span class="line word">{t("units.waiting", { list: unit.waiting.map((o) => wordText(o.codeword)).join(", ") })}</span>
       {/if}
+      {#if unit.last_order && unit.last_order.state !== "withdrawn"}
+        {@const order = unit.last_order}
+        <span class="line order {order.state}">
+          {t(`order.state.${order.state}`)}
+          <span class="what">{t("units.last_order", { order: orderText(order.command) })}</span>
+        </span>
+      {/if}
     </button>
+    {#if unit.last_order && needsResend(unit.last_order)}
+      {@const command = unit.last_order.command}
+      <button class="resend" onclick={() => game.send(command)}>↻ {t("units.resend")}</button>
+    {/if}
   {/each}
 </section>
 
@@ -112,5 +127,26 @@
   }
   .word {
     color: var(--unknown);
+  }
+  .order {
+    display: flex;
+    flex-direction: column;
+  }
+  .order .what {
+    font-size: 11px;
+  }
+  .order.acknowledged {
+    color: var(--civilian);
+  }
+  .order.say_again,
+  .order.confirm,
+  .order.no_ack {
+    color: var(--unknown);
+  }
+  .resend {
+    margin-top: -6px;
+    border-color: var(--unknown);
+    color: var(--unknown);
+    font-size: 12px;
   }
 </style>

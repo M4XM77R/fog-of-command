@@ -3,10 +3,24 @@
   import { t } from "../i18n";
   import { reliabilityText, strengthText } from "../intel";
   import { gridRef } from "../format";
-  import { isAlert, orderText, reportText } from "../text";
-  import type { Briefing, ContactEntry, RadioEntry } from "../types";
+  import { heardText, isAlert, orderText, reportText } from "../text";
+  import type { Briefing, ContactEntry, RadioEntry, ReportKind } from "../types";
 
-  let { briefing, entries }: { briefing: Briefing; entries: RadioEntry[] } = $props();
+  let {
+    briefing,
+    entries,
+    unscrambled = new Map(),
+  }: {
+    briefing: Briefing;
+    entries: RadioEntry[];
+    /** Debrief only: garbled reports in clear, by log index. */
+    unscrambled?: Map<number, ReportKind>;
+  } = $props();
+
+  /** Call number to the order text, for withdrawn calls. */
+  const calls = $derived(
+    new Map(entries.flatMap((e) => (e.type === "order" ? [[e.call, orderText(e.command)] as const] : []))),
+  );
 
   let list: HTMLOListElement | undefined = $state();
 
@@ -50,19 +64,31 @@
       </li>
     {/each}
     {#each entries as entry, i (i)}
-      <li class={entry.type} class:alert={entry.type === "report" && isAlert(entry.kind)}>
+      <li
+        class="{entry.type} {entry.type === 'report' ? entry.tone : ''}"
+        class:alert={entry.type === "report" && isAlert(entry.kind)}
+        class:garbled={entry.type === "report" && entry.gaps.length > 0}
+      >
         {#if entry.type === "order"}
           <span class="time">{clockTenths(entry.tick)}</span>
           <span class="from">{t("radio.control")}</span>
           <span class="text">{orderText(entry.command)}</span>
+        {:else if entry.type === "withdrawn"}
+          <span class="time">{clockTenths(entry.tick)}</span>
+          <span class="from">{t("radio.control")}</span>
+          <span class="text">✕ {calls.get(entry.call) ?? ""} {t("order.withdraw")}</span>
         {:else}
           <!-- Logged when Control heard it. If the unit sent it earlier, say so. -->
+          {@const clear = unscrambled.get(i)}
           <span class="time">{clockTenths(entry.received)}</span>
           <span class="from own">{entry.from}</span>
           <span class="text">
-            {reportText(entry.kind)}
+            {heardText(entry)}
             {#if entry.received !== entry.tick}
               <span class="seen">{t("report.seen_at", { time: clockTenths(entry.tick) })}</span>
+            {/if}
+            {#if clear}
+              <span class="was">{t("replay.was", { text: reportText(clear) })}</span>
             {/if}
           </span>
         {/if}
@@ -122,5 +148,20 @@
   }
   .seen {
     color: var(--text-dim);
+  }
+  .withdrawn .text {
+    color: var(--text-dim);
+    text-decoration: line-through;
+  }
+  /* Tone is heard in the words; the type only leans a little. */
+  .shaken .text {
+    font-style: italic;
+  }
+  .garbled .text {
+    letter-spacing: 0.02em;
+  }
+  .was {
+    display: block;
+    color: var(--civilian);
   }
 </style>

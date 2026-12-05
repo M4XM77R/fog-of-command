@@ -5,35 +5,72 @@
   "squads": [
     {
       "callsign": "Eagle",
-      "start": { "x_m": 0, "y_m": 0 },
+      "start": {
+        "x_m": 0,
+        "y_m": 0
+      },
       "speed_mm_per_s": 1400,
       "speed_jitter_mm_per_s": 300,
-      "spot_range_m": 50
+      "spot_range_m": 50,
+      "stress_factor_pct": 70
     },
     {
       "callsign": "Viper",
-      "start": { "x_m": 0, "y_m": 25 },
+      "start": {
+        "x_m": 0,
+        "y_m": 25
+      },
       "speed_mm_per_s": 1400,
       "speed_jitter_mm_per_s": 300,
-      "spot_range_m": 50
+      "spot_range_m": 50,
+      "stress_factor_pct": 130
     }
   ],
-  "position_report_interval_s": 30,
-  "radio_delay_s": { "min": 2, "max": 8 },
+  "position_report_interval_s": 60,
+  "radio_delay_s": {
+    "min": 1,
+    "max": 2
+  },
   "enemies": [
-    { "id": "barn-guards", "strength": 2, "start": { "x_m": 470, "y_m": 318 } },
+    {
+      "id": "barn-guards",
+      "strength": 2,
+      "start": {
+        "x_m": 470,
+        "y_m": 318
+      }
+    },
     {
       "id": "farm-patrol",
       "strength": 2,
-      "start": { "x_m": 390, "y_m": 340 },
+      "start": {
+        "x_m": 390,
+        "y_m": 340
+      },
       "patrol": [
-        { "x_m": 450, "y_m": 420 },
-        { "x_m": 530, "y_m": 380 },
-        { "x_m": 520, "y_m": 290 }
+        {
+          "x_m": 450,
+          "y_m": 420
+        },
+        {
+          "x_m": 530,
+          "y_m": 380
+        },
+        {
+          "x_m": 520,
+          "y_m": 290
+        }
       ],
       "speed_mm_per_s": 700
     },
-    { "id": "checkpoint", "strength": 2, "start": { "x_m": 300, "y_m": 230 } }
+    {
+      "id": "checkpoint",
+      "strength": 2,
+      "start": {
+        "x_m": 300,
+        "y_m": 230
+      }
+    }
   ],
   "enemy_detect_range_m": 20,
   "intel": [
@@ -41,25 +78,49 @@
       "cost": 0,
       "reliability": "probable",
       "observed_s": -7200,
-      "says": { "type": "objective_in", "building": "House" }
+      "says": {
+        "type": "objective_in",
+        "building": "House"
+      }
     },
     {
       "cost": 1,
       "reliability": "probable",
       "observed_s": -3600,
-      "says": { "type": "enemy", "pos": { "x_m": 304, "y_m": 226 }, "strength": 2 }
+      "says": {
+        "type": "enemy",
+        "pos": {
+          "x_m": 304,
+          "y_m": 226
+        },
+        "strength": 2
+      }
     },
     {
       "cost": 1,
       "reliability": "probable",
       "observed_s": -5400,
-      "says": { "type": "enemy", "pos": { "x_m": 474, "y_m": 322 }, "strength": 2 }
+      "says": {
+        "type": "enemy",
+        "pos": {
+          "x_m": 474,
+          "y_m": 322
+        },
+        "strength": 2
+      }
     }
   ],
-  "recon": { "points": 5, "post_cost": 2, "drone_s_per_point": 240 },
+  "recon": {
+    "points": 5,
+    "post_cost": 2,
+    "drone_s_per_point": 240
+  },
   "drone": {
     "callsign": "Hawk",
-    "base": { "x_m": -30, "y_m": -30 },
+    "base": {
+      "x_m": -30,
+      "y_m": -30
+    },
     "speed_mm_per_s": 12000,
     "spot_range_m": 80
   },
@@ -67,29 +128,300 @@
     "callsign": "Owl",
     "spot_range_m": 150,
     "sites": [
-      { "name": "Hill", "x_m": 390, "y_m": 470 },
-      { "name": "Mill", "x_m": 570, "y_m": 300 }
+      {
+        "name": "Hill",
+        "x_m": 390,
+        "y_m": 470
+      },
+      {
+        "name": "Mill",
+        "x_m": 570,
+        "y_m": 300
+      }
     ]
   },
   "buildings": [
-    { "name": "House", "x_m": 420, "y_m": 380, "civilians": 4 },
-    { "name": "Barn", "x_m": 480, "y_m": 330, "guards": 1, "objective": true }
+    {
+      "name": "House",
+      "x_m": 420,
+      "y_m": 380,
+      "civilians": 4
+    },
+    {
+      "name": "Barn",
+      "x_m": 480,
+      "y_m": 330,
+      "guards": 1,
+      "objective": true
+    },
+    {
+      "name": "Silo",
+      "x_m": 430,
+      "y_m": 290
+    },
+    {
+      "name": "Workshop",
+      "x_m": 575,
+      "y_m": 430
+    }
   ],
-  "exfil": { "name": "Pickup", "x_m": 45, "y_m": -35, "radius_m": 20 },
+  "exfil": {
+    "name": "Pickup",
+    "x_m": 45,
+    "y_m": -35,
+    "radius_m": 20
+  },
   "phase_lines": [
     {
       "name": "Red",
-      "from": { "x_m": -100, "y_m": 150 },
-      "to": { "x_m": 700, "y_m": 150 }
+      "from": {
+        "x_m": -100,
+        "y_m": 150
+      },
+      "to": {
+        "x_m": 700,
+        "y_m": 150
+      }
     },
     {
       "name": "Blue",
-      "from": { "x_m": -100, "y_m": 280 },
-      "to": { "x_m": 700, "y_m": 280 }
+      "from": {
+        "x_m": -100,
+        "y_m": 280
+      },
+      "to": {
+        "x_m": 700,
+        "y_m": 280
+      }
     }
   ],
-  "no_go_zones": [{ "name": "Village", "x_m": 200, "y_m": 150, "radius_m": 50 }],
+  "no_go_zones": [
+    {
+      "name": "Village",
+      "x_m": 200,
+      "y_m": 150,
+      "radius_m": 50
+    }
+  ],
   "alarm_evacuate_s": 300,
   "secure_range_m": 15,
-  "secure_s": 30
+  "secure_s": 30,
+  "radio": {
+    "control": {
+      "x_m": 0,
+      "y_m": 0
+    },
+    "base_garble_pct": 5,
+    "range_garble_pct": 20,
+    "range_m": 700,
+    "stress_garble_pct": 15,
+    "dead_zones": [
+      {
+        "name": "Hollow",
+        "x_m": 560,
+        "y_m": 190,
+        "radius_m": 45
+      }
+    ]
+  },
+  "stress": {
+    "new_contact": 15,
+    "near_per_s": 1,
+    "near_m": 40,
+    "alarm": 25,
+    "cut_off_per_10s": 5,
+    "cut_off_after_s": 60,
+    "say_again": 5,
+    "spotted_again": 15,
+    "calm_per_10s": 1
+  },
+  "alarm_search_s": 180,
+  "alarm_detect_bonus_pct": 50,
+  "variants": [
+    {
+      "name": "barn"
+    },
+    {
+      "name": "workshop",
+      "occupants": [
+        {
+          "building": "Barn"
+        },
+        {
+          "building": "Workshop",
+          "guards": 1,
+          "objective": true
+        }
+      ],
+      "enemies": [
+        {
+          "id": "workshop-guards",
+          "strength": 3,
+          "start": {
+            "x_m": 562,
+            "y_m": 418
+          }
+        },
+        {
+          "id": "farm-patrol",
+          "strength": 2,
+          "start": {
+            "x_m": 390,
+            "y_m": 340
+          },
+          "patrol": [
+            {
+              "x_m": 450,
+              "y_m": 420
+            },
+            {
+              "x_m": 560,
+              "y_m": 455
+            },
+            {
+              "x_m": 520,
+              "y_m": 300
+            }
+          ],
+          "speed_mm_per_s": 700
+        },
+        {
+          "id": "checkpoint",
+          "strength": 2,
+          "start": {
+            "x_m": 300,
+            "y_m": 230
+          }
+        }
+      ],
+      "intel": [
+        {
+          "cost": 0,
+          "reliability": "probable",
+          "observed_s": -7200,
+          "says": {
+            "type": "objective_in",
+            "building": "Workshop"
+          }
+        },
+        {
+          "cost": 1,
+          "reliability": "probable",
+          "observed_s": -3600,
+          "says": {
+            "type": "enemy",
+            "pos": {
+              "x_m": 304,
+              "y_m": 226
+            },
+            "strength": 2
+          }
+        },
+        {
+          "cost": 1,
+          "reliability": "probable",
+          "observed_s": -5400,
+          "says": {
+            "type": "enemy",
+            "pos": {
+              "x_m": 566,
+              "y_m": 422
+            },
+            "strength": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "silo",
+      "occupants": [
+        {
+          "building": "Barn"
+        },
+        {
+          "building": "Silo",
+          "guards": 2,
+          "objective": true
+        }
+      ],
+      "enemies": [
+        {
+          "id": "silo-guards",
+          "strength": 2,
+          "start": {
+            "x_m": 442,
+            "y_m": 280
+          }
+        },
+        {
+          "id": "farm-patrol",
+          "strength": 2,
+          "start": {
+            "x_m": 390,
+            "y_m": 340
+          },
+          "patrol": [
+            {
+              "x_m": 450,
+              "y_m": 420
+            },
+            {
+              "x_m": 530,
+              "y_m": 380
+            },
+            {
+              "x_m": 490,
+              "y_m": 270
+            }
+          ],
+          "speed_mm_per_s": 700
+        },
+        {
+          "id": "checkpoint",
+          "strength": 2,
+          "start": {
+            "x_m": 235,
+            "y_m": 325
+          }
+        }
+      ],
+      "intel": [
+        {
+          "cost": 0,
+          "reliability": "probable",
+          "observed_s": -7200,
+          "says": {
+            "type": "objective_in",
+            "building": "Silo"
+          }
+        },
+        {
+          "cost": 1,
+          "reliability": "probable",
+          "observed_s": -3600,
+          "says": {
+            "type": "enemy",
+            "pos": {
+              "x_m": 304,
+              "y_m": 226
+            },
+            "strength": 2
+          }
+        },
+        {
+          "cost": 1,
+          "reliability": "probable",
+          "observed_s": -5400,
+          "says": {
+            "type": "enemy",
+            "pos": {
+              "x_m": 446,
+              "y_m": 284
+            },
+            "strength": 2
+          }
+        }
+      ]
+    }
+  ]
 }

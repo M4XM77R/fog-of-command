@@ -1,8 +1,11 @@
 // Radio and plan texts. Display only, no game rules (architecture rule 3).
 import { gridRef } from "./format";
-import { t } from "./i18n";
+import { has, t, type TextKey } from "./i18n";
 import { reliabilityText, strengthText } from "./intel";
-import type { Action, Codeword, Command, ReportKind } from "./types";
+import type { Action, Codeword, Command, Gap, Report, ReportKind, Tone } from "./types";
+
+/** Stands in for a part of a report lost to interference. */
+export const BLANK = "▒▒▒";
 
 export function wordText(word: Codeword): string {
   return t(`word.${word}`);
@@ -18,11 +21,14 @@ export function actionText(action: Action): string {
       return t("action.set_route", { points: action.data.map((w) => w.name).join(", ") });
     case "secure":
       return t("action.secure", { building: action.data });
+    case "report":
+      return t("action.report");
   }
 }
 
 export function orderText(command: Command): string {
   if (command.type === "codeword") return t("order.codeword", { word: wordText(command.word) });
+  if (command.type === "withdraw") return t("order.withdraw");
   const action = actionText(command.action);
   return command.on
     ? t("order.on", { to: command.to, word: wordText(command.on), action })
@@ -43,23 +49,39 @@ export function buildingText(persons: number | null, armed: boolean | null): str
   return `${personsText(persons)}, ${armedText(armed)}`;
 }
 
-export function reportText(kind: ReportKind): string {
+/** A report as Control heard it: in the sender's tone, with lost parts blanked. */
+export function heardText(report: Report): string {
+  return reportText(report.kind, report.gaps, report.tone);
+}
+
+/** The text for `key`, or its tense/shaken variant if the language file has one. */
+function toned(key: TextKey, tone: Tone, params: Record<string, string | number> = {}): string {
+  const variant = `${key}.${tone}`;
+  return t(tone !== "calm" && has(variant) ? variant : key, params);
+}
+
+export function reportText(kind: ReportKind, gaps: Gap[] = [], tone: Tone = "calm"): string {
+  const lost = (g: Gap) => gaps.includes(g) || gaps.includes("all");
+  const name = (n: string) => (lost("name") ? BLANK : n);
+  const pos = (p: { x: number; y: number }) => (lost("position") ? BLANK : gridRef(p));
   switch (kind.type) {
     case "acknowledged":
-      return kind.data.on ? t("ack.on", { word: wordText(kind.data.on) }) : t(`ack.${kind.data.action}`);
+      return kind.data.on
+        ? toned("ack.on", tone, { word: wordText(kind.data.on) })
+        : toned(`ack.${kind.data.action}`, tone);
     case "codeword_received":
-      return t("report.codeword", { word: wordText(kind.data) });
+      return toned("report.codeword", tone, { word: wordText(kind.data) });
     case "waypoint_reached":
-      return t("report.waypoint_reached", { waypoint: kind.data.waypoint, pos: gridRef(kind.data.pos) });
+      return toned("report.waypoint_reached", tone, { waypoint: name(kind.data.waypoint), pos: pos(kind.data.pos) });
     case "position":
-      return t("report.position", { pos: gridRef(kind.data) });
+      return toned("report.position", tone, { pos: pos(kind.data) });
     case "route_complete":
-      return t("report.route_complete");
+      return toned("report.route_complete", tone);
     case "contact":
-      return t("report.contact", {
+      return toned("report.contact", tone, {
         id: `C${kind.data.contact}`,
-        strength: strengthText(kind.data.strength),
-        pos: gridRef(kind.data.pos),
+        strength: lost("strength") ? BLANK : strengthText(kind.data.strength),
+        pos: pos(kind.data.pos),
         reliability: reliabilityText(kind.data.reliability),
       });
     case "contact_lost":
@@ -70,22 +92,22 @@ export function reportText(kind: ReportKind): string {
         waypoint: kind.data.retreat_to?.name ?? "",
       });
     case "phase_line":
-      return t("report.phase_line", { line: kind.data.line });
+      return t("report.phase_line", { line: name(kind.data.line) });
     case "building":
-      return t("report.building", {
+      return toned("report.building", tone, {
         building: kind.data.building,
-        persons: personsText(kind.data.persons),
-        armed: armedText(kind.data.armed),
+        persons: lost("persons") ? BLANK : personsText(kind.data.persons),
+        armed: lost("armed") ? BLANK : armedText(kind.data.armed),
         reliability: reliabilityText(kind.data.reliability),
       });
     case "compromised":
-      return t("report.compromised");
+      return toned("report.compromised", tone);
     case "objective_secured":
-      return t("report.objective_secured", { building: kind.data.building });
+      return t("report.objective_secured", { building: name(kind.data.building) });
     case "objective_not_found":
-      return t("report.objective_not_found", { building: kind.data.building });
+      return t("report.objective_not_found", { building: name(kind.data.building) });
     case "secure_failed":
-      return t(`report.secure_failed.${kind.data.reason}`, { building: kind.data.building });
+      return t(`report.secure_failed.${kind.data.reason}`, { building: name(kind.data.building) });
     case "drone_launched":
       return t("report.drone_launched");
     case "drone_returning":
@@ -94,6 +116,19 @@ export function reportText(kind: ReportKind): string {
       return t("report.drone_landed");
     case "drone_unavailable":
       return t("report.drone_unavailable");
+    case "say_again":
+      return toned("report.say_again", tone);
+    case "confirm_order":
+      return toned("report.confirm_order", tone, { action: t(`cmd.${kind.data.action === "set_route" ? "advance" : kind.data.action}`) });
+    case "sitrep":
+      return toned(`report.sitrep.${kind.data.moving ? "moving" : "static"}`, tone, { pos: pos(kind.data.pos) }) +
+        (kind.data.escorting ? ` ${t("report.sitrep.escorting")}` : "");
+    case "taking_cover":
+      return toned("report.taking_cover", tone, { id: `C${kind.data.contact}` });
+    case "moving_on":
+      return t("report.moving_on");
+    case "unreadable":
+      return t("report.unreadable");
   }
 }
 
@@ -103,6 +138,9 @@ export function isAlert(kind: ReportKind): boolean {
     kind.type === "compromised" ||
     kind.type === "objective_not_found" ||
     kind.type === "secure_failed" ||
-    kind.type === "drone_returning"
+    kind.type === "drone_returning" ||
+    kind.type === "say_again" ||
+    kind.type === "confirm_order" ||
+    kind.type === "taking_cover"
   );
 }

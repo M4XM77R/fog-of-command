@@ -2,14 +2,18 @@
 //! the way a player would: orders depend only on what Control has been told.
 
 use sim::{
-    Action, Codeword, CodewordOrder, Command, Criterion, FailReason, Grade, Mission, Outcome, Pace,
-    Plan, Pos, ReportKind, Simulation, Tick, Waypoint,
+    Action, Codeword, CodewordOrder, Command, Criterion, FailReason, Grade, Mission, OrderState,
+    Outcome, Pace, Plan, Pos, Simulation, Tick, Waypoint,
 };
 
 const NACHTLICHT: &str = include_str!("../../../missions/nachtlicht.json");
 
+/// The night as DESIGN.md tells it: the engineer is in the barn.
 fn mission() -> Mission {
-    Mission::from_json(NACHTLICHT).expect("valid mission")
+    Mission::from_json(NACHTLICHT)
+        .expect("valid mission")
+        .variant_named("barn")
+        .expect("variant barn")
 }
 
 fn wp(name: &str, x: i64, y: i64) -> Waypoint {
@@ -33,8 +37,29 @@ fn play(
         for command in react(&sim, &reports) {
             sim.issue(command);
         }
+        for command in say_again(&sim) {
+            sim.issue(command);
+        }
     }
     sim
+}
+
+/// What any radio operator does: an order that was not understood, not answered
+/// or doubted goes out again.
+fn say_again(sim: &Simulation) -> Vec<Command> {
+    let mut out: Vec<Command> = Vec::new();
+    for unit in sim.picture().units() {
+        if let Some(order) = &unit.last_order {
+            let again = matches!(
+                order.state,
+                OrderState::SayAgain | OrderState::NoAck | OrderState::Confirm
+            );
+            if again && !out.contains(&order.command) {
+                out.push(order.command.clone());
+            }
+        }
+    }
+    out
 }
 
 fn grade(sim: &Simulation, criterion: Criterion) -> Grade {
@@ -75,18 +100,27 @@ fn careful_plan() -> Plan {
 fn careful_plan_frees_the_engineer() {
     let mut anchor_sent = false;
     let mut out_sent = false;
-    let sim = play(&careful_plan(), 42, |sim, reports| {
+    let mut asked = Tick(0);
+    let sim = play(&careful_plan(), 42, |sim, _| {
         let mut orders = Vec::new();
-        for r in reports {
-            if r.from == "Eagle"
-                && matches!(&r.kind, ReportKind::WaypointReached { waypoint, .. } if waypoint == "Door")
-                && !anchor_sent
-            {
-                anchor_sent = true;
-                orders.push(Command::Codeword {
-                    word: Codeword::Anchor,
-                });
-            }
+        let eagle = sim.picture().unit("Eagle").unwrap();
+        let at_door = eagle.reached.iter().any(|w| w == "Door")
+            || eagle.status == sim::ReportedStatus::RouteComplete;
+        if at_door && !anchor_sent {
+            anchor_sent = true;
+            orders.push(Command::Codeword {
+                word: Codeword::Anchor,
+            });
+        }
+        // Heard nothing for a minute after the code word: ask.
+        let acked = eagle
+            .last_order
+            .as_ref()
+            .is_some_and(|o| o.state == OrderState::Acknowledged);
+        let quiet = sim.tick().0 >= asked.0 + Tick::from_secs(60).0;
+        if anchor_sent && acked && !sim.picture().objective_secured() && quiet {
+            asked = sim.tick();
+            orders.push(Command::order("Eagle", Action::Report));
         }
         if sim.picture().objective_secured() && !out_sent {
             out_sent = true;

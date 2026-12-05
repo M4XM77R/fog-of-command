@@ -37,7 +37,8 @@ cargo run -p sim --features truth-dump --example run -- 42 --truth   # plus Wahr
 cargo clippy -p sim --all-targets --all-features -- -D warnings   # prüft auch truth-dump
 npm install                                # einmalig, nach Änderungen an package.json
 npm run check                              # svelte-check, Warnungen zählen als Fehler
-npm run tauri dev                          # Fenster, Standardmission missions/nachtlicht.json; optional FOG_SEED=7, FOG_MISSION=<pfad.json>
+npm run tauri dev                          # Fenster, Standardmission missions/nachtlicht.json; Seed pro Lauf neu, FOG_SEED=7 legt den ersten Lauf fest, FOG_MISSION=<pfad.json>
+cargo test -p sim --test balance -- --ignored show   # Funkprotokoll des Balance-Bots, SEED=<n>
 ```
 Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.

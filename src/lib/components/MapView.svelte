@@ -11,6 +11,7 @@
     Plan,
     PlayerPicture,
     Pos,
+    ReplayFrame,
     Tick,
     UnitKind,
     Waypoint,
@@ -26,6 +27,7 @@
     picture = null,
     plan = null,
     debrief = null,
+    truth = null,
     layer = "picture",
     postSites = [],
     postRange = 0,
@@ -41,6 +43,8 @@
     picture?: PlayerPicture | null;
     plan?: Plan | null;
     debrief?: Debrief | null;
+    /** Replay: the truth at the shown moment (instead of the end). */
+    truth?: ReplayFrame["truth"] | null;
     layer?: Layer;
     postSites?: Waypoint[];
     postRange?: number;
@@ -65,6 +69,13 @@
 
   const showPicture = $derived(layer !== "truth");
   const showTruth = $derived(debrief !== null && layer !== "picture");
+  /** Enemies and units as they really were: at the replay moment, else at the end. */
+  const truthEnemies = $derived(
+    truth
+      ? truth.enemies.map((e) => ({ start: e.pos, pos: e.pos, strength: e.strength, searching: e.searching }))
+      : (debrief?.enemies ?? []).map((e) => ({ ...e, searching: false })),
+  );
+  const truthUnits = $derived(truth?.units ?? debrief?.units ?? []);
   const contacts = $derived(picture?.contacts ?? briefing.intel);
   const buildings = $derived<BuildingEntry[]>(
     picture?.buildings ?? briefing.buildings.map((b) => ({ name: b.name, pos: b.pos, report: null })),
@@ -82,6 +93,7 @@
       ...briefing.units.map((u) => [u.start.x, u.start.y, 0] as [number, number, number]),
       ...briefing.buildings.map((b) => [b.pos.x, b.pos.y, 0] as [number, number, number]),
       ...briefing.no_go_zones.map((z) => [z.centre.x, z.centre.y, z.radius] as [number, number, number]),
+      ...briefing.dead_zones.map((z) => [z.centre.x, z.centre.y, z.radius] as [number, number, number]),
       ...briefing.phase_lines.flatMap((l) => [
         [l.from.x, l.from.y, 0] as [number, number, number],
         [l.to.x, l.to.y, 0] as [number, number, number],
@@ -202,6 +214,13 @@
       <g class="nogo">
         <circle cx={sx(z.centre)} cy={sy(z.centre)} r={metres(z.radius)} />
         <text x={sx(z.centre)} y={sy(z.centre)} font-size={u * 1.1} text-anchor="middle">{z.name}</text>
+      </g>
+    {/each}
+
+    {#each briefing.dead_zones as z (z.name)}
+      <g class="dead">
+        <circle cx={sx(z.centre)} cy={sy(z.centre)} r={metres(z.radius)} />
+        <text x={sx(z.centre)} y={sy(z.centre)} font-size={u * 0.9} text-anchor="middle">{t("map.dead_zone", { name: z.name })}</text>
       </g>
     {/each}
 
@@ -337,18 +356,20 @@
     {/if}
 
     {#if showTruth && debrief}
-      {#each debrief.enemies as e, k (k)}
-        <g class="truth-enemy">
+      {#each truthEnemies as e, k (k)}
+        <g class="truth-enemy" class:searching={e.searching}>
           {#if e.start.x !== e.pos.x || e.start.y !== e.pos.y}
             <line x1={sx(e.start)} y1={sy(e.start)} x2={sx(e.pos)} y2={sy(e.pos)} />
           {/if}
           <g transform="translate({sx(e.pos)} {sy(e.pos)})">
             <path d="M{-u} {-u} L{u} {u} M{u} {-u} L{-u} {u}" />
-            <text x={u * 1.4} y={u * 1.6} font-size={u}>{t("map.truth_enemy", { n: e.strength })}</text>
+            <text x={u * 1.4} y={u * 1.6} font-size={u}>
+              {t("map.truth_enemy", { n: e.strength })}{e.searching ? ` · ${t("map.searching")}` : ""}
+            </text>
           </g>
         </g>
       {/each}
-      {#each debrief.units as unit (unit.callsign)}
+      {#each truthUnits as unit (unit.callsign)}
         <g class="truth-unit" transform="translate({sx(unit.pos)} {sy(unit.pos)})">
           <circle r={u * 1.2} />
           <text x={-u * 1.4} y={-u * 1.6} font-size={u} text-anchor="end">{unit.callsign}</text>
@@ -448,6 +469,19 @@
   }
   .pl text {
     fill: var(--text-dim);
+  }
+  .dead circle {
+    fill: color-mix(in srgb, var(--unknown) 7%, transparent);
+    stroke: var(--unknown);
+    stroke-width: 1;
+    stroke-dasharray: 2 4;
+  }
+  .dead text {
+    fill: var(--unknown);
+    opacity: 0.8;
+  }
+  .truth-enemy.searching path {
+    stroke-width: 2;
   }
   .exfil circle {
     fill: color-mix(in srgb, var(--civilian) 8%, transparent);

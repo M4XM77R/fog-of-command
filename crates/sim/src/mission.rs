@@ -3,10 +3,15 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use rand_chacha::ChaCha8Rng;
+use rand_chacha::rand_core::{RngCore, SeedableRng};
 use serde::{Deserialize, Serialize};
 
 use crate::geom::{Pos, Tick, Waypoint};
 use crate::intel::Reliability;
+
+/// Random stream that picks the variant. The simulation's own streams are 0 to 9.
+const STREAM_VARIANT: u64 = 10;
 
 /// A mission file. Distances are given in metres, speeds in mm/s, times in seconds.
 /// Everything below `squads` is optional, so small test missions stay small.
@@ -62,6 +67,90 @@ pub struct Mission {
     /// How long securing a building takes.
     #[serde(default)]
     pub secure_s: u64,
+    /// Shared radio channel with interference. `None`: every report goes straight
+    /// through after `radio_delay_s` (M1 to M4 behaviour).
+    #[serde(default)]
+    pub radio: Option<RadioSpec>,
+    /// Stress of the squads. `None`: squads never get stressed.
+    #[serde(default)]
+    pub stress: Option<StressSpec>,
+    /// After an alarm, the nearest moving enemy group searches the spot for this long.
+    /// 0: nobody searches.
+    #[serde(default)]
+    pub alarm_search_s: u64,
+    /// After an alarm, enemies notice squads this much further away (percent).
+    #[serde(default)]
+    pub alarm_detect_bonus_pct: i64,
+    /// Ways the night can be set up. The seed picks one (`Mission::for_seed`).
+    #[serde(default)]
+    pub variants: Vec<VariantSpec>,
+    /// Name of the variant this mission was resolved to. Set by `for_seed`.
+    #[serde(skip)]
+    pub variant: Option<String>,
+}
+
+/// The radio net (DESIGN.md "Funk"): one channel, interference by distance,
+/// dead zones and the sender's stress.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RadioSpec {
+    /// Where Control's antenna stands.
+    pub control: Point,
+    /// Chance that any call is garbled, in percent.
+    pub base_garble_pct: u32,
+    /// Extra chance at `range_m` from Control and beyond (linear up to there).
+    pub range_garble_pct: u32,
+    pub range_m: i64,
+    /// Extra chance for a fully stressed sender.
+    pub stress_garble_pct: u32,
+    /// Places where no call gets in or out.
+    #[serde(default)]
+    pub dead_zones: Vec<AreaSpec>,
+}
+
+/// How squads get stressed. Amounts in stress points (0 to 100).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StressSpec {
+    pub new_contact: u32,
+    /// Per second while an enemy is within `near_m`.
+    pub near_per_s: u32,
+    pub near_m: i64,
+    pub alarm: u32,
+    /// Per 10 seconds in a dead zone after `cut_off_after_s`.
+    pub cut_off_per_10s: u32,
+    pub cut_off_after_s: u64,
+    pub say_again: u32,
+    /// Spotted again by a searching enemy.
+    pub spotted_again: u32,
+    /// Calm-down per 10 seconds while nothing stressful happens.
+    pub calm_per_10s: u32,
+}
+
+/// One way the night can be: who is where. Replaces the base mission's enemies
+/// and intel when given, and sets the occupants of the named buildings.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VariantSpec {
+    pub name: String,
+    #[serde(default)]
+    pub enemies: Option<Vec<EnemySpec>>,
+    #[serde(default)]
+    pub intel: Option<Vec<IntelSpec>>,
+    #[serde(default)]
+    pub occupants: Vec<OccupantSpec>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OccupantSpec {
+    pub building: String,
+    #[serde(default)]
+    pub civilians: u32,
+    #[serde(default)]
+    pub guards: u32,
+    #[serde(default)]
+    pub objective: bool,
 }
 
 /// An enemy group. Stands at `start` or, with a `patrol`, walks
@@ -190,6 +279,13 @@ pub struct SquadSpec {
     /// Suggested route, the starting point of the plan.
     #[serde(default)]
     pub route: Vec<WaypointSpec>,
+    /// How much stress the squad takes, in percent (experience). Default 100.
+    #[serde(default = "full")]
+    pub stress_factor_pct: u32,
+}
+
+fn full() -> u32 {
+    100
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -233,8 +329,78 @@ impl Mission {
         Ok(mission)
     }
 
+    /// The mission as the seed sets it up: one of the variants, picked by the
+    /// seed. Without variants, the mission itself. The result has no variants left.
+    pub fn for_seed(&self, seed: u64) -> Mission {
+        if self.variants.is_empty() {
+            return self.clone();
+        }
+        let mut rng = ChaCha8Rng::seed_from_u64(seed);
+        rng.set_stream(STREAM_VARIANT);
+        let index = (rng.next_u64() % self.variants.len() as u64) as usize;
+        self.with_variant(index)
+    }
+
+    /// The mission set up as the variant with this name, if there is one.
+    pub fn variant_named(&self, name: &str) -> Option<Mission> {
+        let index = self.variants.iter().position(|v| v.name == name)?;
+        Some(self.with_variant(index))
+    }
+
+    fn with_variant(&self, index: usize) -> Mission {
+        let variant = &self.variants[index];
+        let mut m = self.clone();
+        m.variants = Vec::new();
+        m.variant = Some(variant.name.clone());
+        if let Some(enemies) = &variant.enemies {
+            m.enemies = enemies.clone();
+        }
+        if let Some(intel) = &variant.intel {
+            m.intel = intel.clone();
+        }
+        for o in &variant.occupants {
+            if let Some(b) = m.buildings.iter_mut().find(|b| b.name == o.building) {
+                b.civilians = o.civilians;
+                b.guards = o.guards;
+                b.objective = o.objective;
+            }
+        }
+        m
+    }
+
     /// Checks what serde cannot: names are unique and references exist.
+    /// Every variant must be a valid mission, and must offer the same recon
+    /// (same tips at the same prices), so the menu gives nothing away.
     fn check(&self) -> Result<(), String> {
+        self.check_one()?;
+        let mut names = HashSet::new();
+        for (i, v) in self.variants.iter().enumerate() {
+            if !names.insert(&v.name) {
+                return Err(format!("variant {:?} is listed twice", v.name));
+            }
+            for o in &v.occupants {
+                if self.building(&o.building).is_none() {
+                    return Err(format!(
+                        "variant {:?} names unknown building {:?}",
+                        v.name, o.building
+                    ));
+                }
+            }
+            let m = self.with_variant(i);
+            let prices = |m: &Mission| m.intel.iter().map(|t| t.cost).collect::<Vec<_>>();
+            if prices(&m) != prices(self) {
+                return Err(format!(
+                    "variant {:?} must offer the same tips at the same prices",
+                    v.name
+                ));
+            }
+            m.check_one()
+                .map_err(|e| format!("variant {:?}: {e}", v.name))?;
+        }
+        Ok(())
+    }
+
+    fn check_one(&self) -> Result<(), String> {
         if self.squads.is_empty() {
             return Err("a mission needs at least one squad".into());
         }
@@ -436,5 +602,67 @@ mod tests {
         assert!(Mission::from_json(&unknown).is_err(), "unknown building");
         let none = r#"{ "name": "t", "position_report_interval_s": 0, "squads": [] }"#;
         assert!(Mission::from_json(none).is_err(), "no squad");
+    }
+
+    #[test]
+    fn the_seed_picks_the_variant() {
+        let m = Mission::from_json(NACHTLICHT).unwrap();
+        assert_eq!(m.variants.len(), 3);
+        let mut seen = HashSet::new();
+        for seed in 0..30 {
+            let a = m.for_seed(seed);
+            assert_eq!(a, m.for_seed(seed), "same seed, same night");
+            assert!(a.variants.is_empty());
+            assert_eq!(a.buildings.iter().filter(|b| b.objective).count(), 1);
+            seen.insert(a.variant.clone().unwrap());
+        }
+        assert_eq!(seen.len(), 3, "every variant comes up: {seen:?}");
+        // The informant is wrong about a different detail each night.
+        let night = |name: &str| m.variant_named(name).unwrap();
+        let held_in = |m: &Mission| {
+            m.buildings
+                .iter()
+                .find(|b| b.objective)
+                .unwrap()
+                .name
+                .clone()
+        };
+        let free_tip = |m: &Mission| match &m.intel[0].says {
+            IntelClaim::ObjectiveIn { building } => building.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_ne!(free_tip(&night("barn")), held_in(&night("barn")));
+        assert_eq!(free_tip(&night("workshop")), held_in(&night("workshop")));
+        assert_eq!(free_tip(&night("silo")), held_in(&night("silo")));
+        assert_ne!(night("workshop").enemies, night("silo").enemies);
+    }
+
+    #[test]
+    fn variants_must_be_valid_and_give_nothing_away() {
+        let with = |variant: &str| {
+            format!(
+                r#"{{ "name": "t", "position_report_interval_s": 0,
+                  "squads": [{{ "callsign": "A", "start": {{ "x_m": 0, "y_m": 0 }},
+                             "speed_mm_per_s": 1000, "speed_jitter_mm_per_s": 0 }}],
+                  "buildings": [{{ "name": "Barn", "x_m": 1, "y_m": 1 }}],
+                  "intel": [{{ "cost": 1, "reliability": "probable", "observed_s": 0,
+                     "says": {{ "type": "objective_in", "building": "Barn" }} }}],
+                  "variants": [{variant}] }}"#
+            )
+        };
+        assert!(Mission::from_json(&with(r#"{ "name": "a" }"#)).is_ok());
+        let unknown = r#"{ "name": "a", "occupants": [{ "building": "Silo" }] }"#;
+        assert!(
+            Mission::from_json(&with(unknown)).is_err(),
+            "unknown building"
+        );
+        let pricier = r#"{ "name": "a", "intel": [{ "cost": 2, "reliability": "probable",
+            "observed_s": 0, "says": { "type": "objective_in", "building": "Barn" } }] }"#;
+        assert!(
+            Mission::from_json(&with(pricier)).is_err(),
+            "tip prices differ"
+        );
+        let twice = r#"{ "name": "a" }, { "name": "a" }"#;
+        assert!(Mission::from_json(&with(twice)).is_err(), "name twice");
     }
 }

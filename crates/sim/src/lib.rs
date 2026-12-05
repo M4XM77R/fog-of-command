@@ -7,10 +7,13 @@
 mod command;
 mod debrief;
 mod geom;
+mod history;
 mod intel;
 mod mission;
 mod picture;
 mod plan;
+mod radio;
+mod replay;
 mod report;
 mod sim;
 mod world;
@@ -21,16 +24,20 @@ pub use debrief::{
     Outcome, UnitTruth,
 };
 pub use geom::{Pos, Tick, Waypoint};
+pub use history::{History, Marker, MarkerKind, StressCurve, Unscrambled};
 pub use intel::{Reliability, Source};
 pub use mission::{
     AreaSpec, BuildingSpec, DelaySpec, DroneSpec, EnemySpec, IntelClaim, IntelSpec, Mission,
-    MissionError, PhaseLineSpec, Point, PostSpec, ReconSpec, SquadSpec, WaypointSpec,
+    MissionError, OccupantSpec, PhaseLineSpec, Point, PostSpec, RadioSpec, ReconSpec, SquadSpec,
+    StressSpec, VariantSpec, WaypointSpec,
 };
 pub use picture::{
-    Area, Briefing, BuildingEntry, BuildingReport, ContactEntry, ObjectiveTip, PhaseLine,
-    PlayerPicture, PositionFix, RadioEntry, ReconMenu, ReportedStatus, TipOffer, UnitBrief,
-    UnitKind, UnitPicture,
+    Area, Briefing, BuildingEntry, BuildingReport, ChannelView, ContactEntry, Experience,
+    ObjectiveTip, OrderState, OrderStatus, PhaseLine, PlayerPicture, PositionFix, RadioEntry,
+    ReconMenu, ReportedStatus, TipOffer, UnitBrief, UnitKind, UnitPicture,
 };
 pub use plan::{ContactRule, Pace, Plan, PlanError, Recon, SquadPlan};
-pub use report::{Report, ReportKind, SecureFailure};
+pub use radio::Speaker;
+pub use replay::{EnemyFrame, Replay, ReplayFrame, TruthFrame, UnitFrame};
+pub use report::{Gap, Report, ReportKind, SecureFailure, Tone};
 pub use sim::Simulation;

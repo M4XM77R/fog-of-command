@@ -5,6 +5,21 @@
   import type { Briefing } from "../types";
 
   let { briefing }: { briefing: Briefing } = $props();
+
+  const channel = $derived(game.picture?.channel ?? null);
+  const speaker = $derived.by(() => {
+    const air = channel?.on_air;
+    if (!air) return null;
+    const [who, ends] = air;
+    const left = Math.max(1, Math.ceil((ends - game.time) / 10));
+    const text =
+      who.type === "control"
+        ? t("top.channel_control")
+        : who.type === "unit"
+          ? t("top.channel_unit", { callsign: who.data })
+          : t("top.channel_static");
+    return { kind: who.type, text, left };
+  });
 </script>
 
 <div class="bar">
@@ -30,7 +45,24 @@
       </button>
     {/each}
   </span>
+  {#if briefing.radio_net}
+    <!-- The channel: who talks, how long still, and how many of Control's calls wait. -->
+    <span class="channel mono" class:busy={speaker !== null} class:static={speaker?.kind === "static"}>
+      <span class="dim">{t("top.channel")}</span>
+      {#if speaker}
+        {speaker.text} <span class="dim">{t("top.channel_left", { s: speaker.left })}</span>
+      {:else}
+        {t("top.channel_free")}
+      {/if}
+      {#if channel && channel.outbox.length > 0}
+        <span class="waiting">· {t("top.waiting", { n: channel.outbox.length })}</span>
+      {/if}
+    </span>
+  {/if}
   <span class="spacer"></span>
+  <button class="mute" aria-pressed={game.muted} onclick={() => game.toggleMute()}>
+    {game.muted ? `🔇 ${t("top.unmute")}` : `🔊 ${t("top.mute")}`}
+  </button>
   <span class="dim">{t("top.hint", { n: briefing.units.length })}</span>
   <span class="dim mono">{t("top.seed", { seed: game.seed })}</span>
 </div>
@@ -66,6 +98,29 @@
   }
   .spacer {
     flex: 1;
+  }
+  .channel {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    min-width: 26ch;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 2px;
+  }
+  .channel.busy {
+    border-color: var(--own);
+  }
+  .channel.static {
+    border-color: var(--unknown);
+    color: var(--unknown);
+  }
+  .waiting {
+    color: var(--unknown);
+  }
+  .mute {
+    padding: 2px 10px;
+    font-size: 12px;
   }
   .dim {
     color: var(--text-dim);
