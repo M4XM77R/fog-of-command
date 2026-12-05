@@ -5,8 +5,13 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// Simulation time. One tick is 100 ms of game time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
 pub struct Tick(pub u64);
 
 impl Tick {
@@ -33,7 +38,7 @@ impl fmt::Display for Tick {
 }
 
 /// A point on the map in millimetres.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct Pos {
     pub x: i64,
     pub y: i64,
@@ -84,7 +89,7 @@ impl fmt::Display for Pos {
 }
 
 /// A named point on a route, e.g. "Blue".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waypoint {
     pub name: String,
     pub pos: Pos,

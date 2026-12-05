@@ -29,21 +29,22 @@ missions/       Missionsdaten
 ## Befehle
 Nach dem Anlegen des Projekts hier eintragen und aktuell halten.
 ```
-cargo test -p sim
+cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo run -p sim --example run -- <seed>   # Terminal-Runner (M1), z. B. Seed 42
-npm run check                              # ab M2
-npm run tauri dev                          # ab M2
+npm install                                # einmalig, nach Änderungen an package.json
+npm run check                              # svelte-check, Warnungen zählen als Fehler
+npm run tauri dev                          # Fenster; optional FOG_SEED=7, FOG_MISSION=<pfad.json>
 ```
-Voraussetzung: Rust 1.85 oder neuer (Edition 2024).
+Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
+Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.
 
 ## Arbeitsweise
 - Kleine Schritte: erst kurzer Plan, dann Code.
 - Immer nur den aktuellen Meilenstein aus `DESIGN.md` bauen. Ideen darüber hinaus in `IDEAS.md` notieren.
 - Jede Regel in `crates/sim` bekommt einen Test.
 - "Fertig" heißt: Tests, Clippy, Format und `npm run check` laufen fehlerfrei.
-  - Ausnahme M1: `npm run check` entfällt, bis es in M2 ein Frontend gibt.
 - Neue Abhängigkeiten vorher begründen.
 - Ich lerne Rust: neue Konzepte (Ownership, Traits, Lifetimes) beim ersten Auftauchen in 2 bis 3 Sätzen erklären.
 - Bei Unklarheiten im Design nachfragen, nichts erfinden.

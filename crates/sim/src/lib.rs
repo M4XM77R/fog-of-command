@@ -14,6 +14,6 @@ mod world;
 pub use command::{Command, CommandKind, ScheduledCommand};
 pub use geom::{Pos, Tick, Waypoint};
 pub use mission::{Mission, Point, SquadSpec, WaypointSpec};
-pub use picture::PlayerPicture;
+pub use picture::{Briefing, PlayerPicture, PositionFix, RadioEntry, ReportedStatus};
 pub use report::{Report, ReportKind};
 pub use sim::Simulation;

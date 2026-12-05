@@ -1,4 +1,5 @@
-//! Milestone M1 acceptance: the same seed and commands give the same course of events.
+//! The same seed and commands give the same course of events (M1), also when
+//! commands are given live while the simulation runs (M2).
 
 use sim::{Command, Mission, Pos, Report, ScheduledCommand, Simulation, Tick, Waypoint};
 
@@ -53,4 +54,27 @@ fn route_is_completed_in_order_with_any_seed() {
             "seed {seed}"
         );
     }
+}
+
+#[test]
+fn live_commands_replay_identically_from_the_command_log() {
+    let mission = Mission::from_json(M1_TEST).expect("valid mission");
+    let mut live = Simulation::new(&mission, 7, vec![]);
+    let mut reports = Vec::new();
+    while live.tick() <= Tick::from_secs(120) {
+        match live.tick().0 {
+            83 => live.issue(Command::Halt),
+            140 => live.issue(Command::Resume),
+            401 => live.issue(Command::SetRoute(vec![Waypoint {
+                name: "Point 1".into(),
+                pos: Pos::from_metres(-10, 5),
+            }])),
+            _ => {}
+        }
+        reports.extend(live.step());
+    }
+
+    let mut replay = Simulation::new(&mission, 7, live.command_log().to_vec());
+    assert_eq!(replay.run_until(Tick::from_secs(120)), reports);
+    assert_eq!(replay.picture(), live.picture());
 }

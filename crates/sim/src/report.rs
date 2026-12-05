@@ -2,17 +2,23 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::command::CommandKind;
 use crate::geom::{Pos, Tick};
 
 /// A report with the tick it was sent at.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
     pub tick: Tick,
     pub kind: ReportKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// JSON form (shared with the UI): `{"type": "acknowledged", "data": "halt"}`,
+/// `{"type": "waypoint_reached", "data": {"waypoint": "Blue", "pos": {"x": 1, "y": 2}}}`,
+/// `{"type": "position", "data": {"x": 1, "y": 2}}`, `{"type": "route_complete"}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum ReportKind {
     /// The squad confirms it received a command.
     Acknowledged(CommandKind),

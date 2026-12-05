@@ -1,14 +1,14 @@
 # STATUS.md
 
-Stand: 2026-12-05, Meilenstein **M1 fertig** (nicht committet).
+Stand: 2026-12-05, Meilenstein **M2 fertig**. M1 ist committet als `956635a`.
 
-- `crates/sim`: deterministische Simulation, fester Tick (100 ms), Positionen in ganzen Millimetern.
-- Ein Trupp folgt Wegpunkten, Marschtempo schwankt über einen geseedeten ChaCha8-RNG.
-- Befehle (`Command`): Halt, Resume, SetRoute, jeweils an festem Tick.
-- Meldungen (`ReportKind`): Acknowledged, WaypointReached, Position, RouteComplete, jeweils mit Tick.
-- `WorldState` ist `pub(crate)`, nach außen gibt es nur `PlayerPicture` aus Meldungen.
-- Festgelegt: Resume ohne Halt wird quittiert und ändert nichts. Eine neue Route hebt ein Halt nicht auf.
-- Mission: `missions/m1_test.json`. Runner: `cargo run -p sim --example run -- 42`.
-- Tests: 29 (26 Unit, 3 Determinismus). Clippy und Format sind sauber. `npm run check` entfällt bis M2.
-- Abhängigkeiten: serde, serde_json, rand_chacha 0.9.
-- Nächster Schritt: M2 (Tauri-Fenster mit Karte und Funkprotokoll).
+- `crates/sim`: Befehle auch zur Laufzeit (`Simulation::issue`), laufen im nächsten Tick. `command_log()` macht jeden Lauf wiederholbar (Test: live == Replay).
+- `PlayerPicture`: Briefing, befohlene und verbleibende Route, letzte gemeldete Position, Status aus Quittungen, Funkprotokoll (Befehle + Meldungen). Alles per serde als JSON.
+- `src-tauri`: dünne Brücke. Ticker-Thread, 100 ms = 1:1, Event `sim://update`, Commands `get_view`, `issue_command`, `set_paused`. Pause gehört zur Brücke, nicht zur Simulation.
+- Mission `missions/m1_test.json` und Seed 42 als Standard, änderbar über `FOG_MISSION` und `FOG_SEED`.
+- `src/`: Svelte 5 + Vite (ohne SvelteKit). Karte (SVG) zeigt nur Gemeldetes, Funkprotokoll, Trupp-Liste, Uhr, Befehlsleiste (Eagle + Halt/Weiter/Vorrücken + Wegpunkt oder Kartenpunkt).
+- Spieltexte in `src/lib/i18n/en.json`. TS-Typen in `src/lib/types.ts`, JSON-Form per Rust-Test festgenagelt.
+- Tastatur: Leertaste pausiert, `1` wählt Eagle.
+- Tests: 40 (sim: 34 Unit + 4 Determinismus; Brücke: 2). Clippy, Format, `npm run check` sauber.
+- Neue Abhängigkeiten: tauri 2.11, tauri-build; npm: svelte, vite, svelte-check, typescript, @tauri-apps/api + cli (auf 2.11 gepinnt, passend zur Crate).
+- Nächster Schritt: M3 (Lagebild: Gegner, Verlässlichkeit, verspätete Meldungen).

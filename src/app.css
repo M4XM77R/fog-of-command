@@ -1,0 +1,71 @@
+/* Colours and fonts from DESIGN.md ("Optik und Bedienung"). */
+:root {
+  --bg: #0e1311;
+  --surface: #18201c;
+  --text: #d8e2dc;
+  --text-dim: #8a968f;
+  --line: #2a3530;
+  --own: #4da3ff;
+  --enemy: #ff5c5c;
+  --unknown: #f2c14e;
+  --civilian: #8fd694;
+  --font-mono: ui-monospace, "DejaVu Sans Mono", "Cascadia Mono", Menlo, monospace;
+  --font-sans: system-ui, "Segoe UI", "DejaVu Sans", Roboto, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  overflow: hidden;
+  user-select: none;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+button,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 6px 12px;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--own);
+}
+
+button:disabled {
+  opacity: 0.4;
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--own);
+  background: color-mix(in srgb, var(--own) 18%, var(--bg));
+}
+
+.mono {
+  font-family: var(--font-mono);
+}

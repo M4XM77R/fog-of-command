@@ -5,10 +5,10 @@ use std::collections::VecDeque;
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::SeedableRng;
 
-use crate::command::ScheduledCommand;
+use crate::command::{Command, ScheduledCommand};
 use crate::geom::Tick;
 use crate::mission::Mission;
-use crate::picture::PlayerPicture;
+use crate::picture::{Briefing, PlayerPicture};
 use crate::report::{Report, ReportKind};
 use crate::world::{MoveEvent, WorldState};
 
@@ -20,6 +20,8 @@ pub struct Simulation {
     picture: PlayerPicture,
     rng: ChaCha8Rng,
     pending: VecDeque<ScheduledCommand>,
+    /// Every executed command with the tick it ran at. Replaying it gives the same run.
+    command_log: Vec<ScheduledCommand>,
     report_interval: Tick,
 }
 
@@ -30,9 +32,10 @@ impl Simulation {
         Self {
             tick: Tick(0),
             world: WorldState::from_mission(mission),
-            picture: PlayerPicture::default(),
+            picture: PlayerPicture::new(Briefing::from_mission(mission)),
             rng: ChaCha8Rng::seed_from_u64(seed),
             pending: commands.into(),
+            command_log: Vec::new(),
             report_interval: mission.position_report_interval(),
         }
     }
@@ -44,6 +47,21 @@ impl Simulation {
 
     pub fn picture(&self) -> &PlayerPicture {
         &self.picture
+    }
+
+    /// Gives a command now. It runs at the start of the next `step`, after any
+    /// commands already scheduled for that tick.
+    pub fn issue(&mut self, command: Command) {
+        let now = self.tick;
+        let index = self.pending.partition_point(|c| c.at <= now);
+        self.pending
+            .insert(index, ScheduledCommand::new(now, command));
+    }
+
+    /// Every command executed so far, with its tick. Pass it to `Simulation::new`
+    /// with the same mission and seed to replay the run.
+    pub fn command_log(&self) -> &[ScheduledCommand] {
+        &self.command_log
     }
 
     /// Number of commands not yet executed.
@@ -62,6 +80,9 @@ impl Simulation {
                 break;
             };
             let kind = scheduled.command.kind();
+            self.picture.note_order(now, &scheduled.command);
+            self.command_log
+                .push(ScheduledCommand::new(now, scheduled.command.clone()));
             squad.execute(scheduled.command);
             reports.push(ReportKind::Acknowledged(kind));
         }
@@ -348,7 +369,7 @@ mod tests {
             Some((Tick(50), Pos::new(5100, 0)))
         );
         assert_ne!(sim.world.squad.pos, Pos::new(5100, 0));
-        assert_eq!(sim.picture().log().len(), 1);
+        assert_eq!(sim.picture().radio_log().len(), 1);
     }
 
     #[test]
@@ -368,5 +389,37 @@ mod tests {
             !sim.picture().route_complete(),
             "a new route resets the flag"
         );
+    }
+
+    #[test]
+    fn issued_command_runs_at_the_next_step_and_is_logged() {
+        let mut sim = Simulation::new(&mission(&[("Blue", 100, 0)], 0), 1, vec![]);
+        sim.run_until(Tick(9));
+        sim.issue(Command::Halt);
+        assert_eq!(sim.pending_commands(), 1);
+        let reports = sim.step();
+        assert_eq!(
+            kinds(&reports),
+            [(10, ReportKind::Acknowledged(CommandKind::Halt))]
+        );
+        assert_eq!(sim.command_log(), [at(10, Command::Halt)]);
+        assert_eq!(sim.picture().ordered_route()[0].name, "Blue");
+    }
+
+    #[test]
+    fn issued_command_runs_after_commands_scheduled_for_the_same_tick() {
+        let mut sim = Simulation::new(
+            &mission(&[("Blue", 100, 0)], 0),
+            1,
+            vec![at(5, Command::Halt), at(8, Command::Halt)],
+        );
+        sim.run_until(Tick(4));
+        sim.issue(Command::Resume);
+        sim.step();
+        assert_eq!(
+            sim.command_log(),
+            [at(5, Command::Halt), at(5, Command::Resume)]
+        );
+        assert_eq!(sim.pending_commands(), 1);
     }
 }

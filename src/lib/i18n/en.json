@@ -1,0 +1,51 @@
+{
+  "top.mission": "Mission: {name}",
+  "top.running": "Running",
+  "top.paused": "Paused",
+  "top.seed": "Seed {seed}",
+  "top.hint": "Space: pause · 1: select squad",
+  "top.connecting": "Connecting to simulation…",
+
+  "squads.title": "Squads",
+  "squads.no_fix": "No position report yet",
+  "squads.last_fix": "Last fix {age} ago",
+  "squads.reached": "Reached: {list}",
+  "squads.reached_none": "Reached: none",
+
+  "status.moving": "Moving",
+  "status.halted": "Halted",
+  "status.route_complete": "Route complete",
+
+  "radio.title": "Radio log",
+  "radio.control": "Control",
+  "radio.empty": "No traffic yet.",
+
+  "order.halt": "{to}, halt.",
+  "order.resume": "{to}, resume.",
+  "order.set_route": "{to}, advance to {points}.",
+
+  "ack.halt": "Halting, out.",
+  "ack.resume": "Resuming, out.",
+  "ack.set_route": "Copy new route, out.",
+  "report.waypoint_reached": "At {waypoint}, {pos}.",
+  "report.position": "Position {pos}.",
+  "report.route_complete": "Route complete, holding.",
+
+  "map.title": "Map",
+  "map.start": "Start",
+  "map.fix_age": "{callsign} · {age} ago",
+  "map.unknown": "{callsign} · position unknown",
+  "map.click_hint": "Click the map to mark a point.",
+
+  "cmd.title": "Order",
+  "cmd.recipient": "To",
+  "cmd.action": "Action",
+  "cmd.place": "Place",
+  "cmd.send": "Send",
+  "cmd.halt": "Halt",
+  "cmd.resume": "Resume",
+  "cmd.advance": "Advance",
+  "cmd.pick_place": "Pick a waypoint or click the map",
+  "cmd.map_point": "{name} (map)",
+  "cmd.point": "Point {n}"
+}
