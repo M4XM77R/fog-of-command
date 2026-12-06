@@ -1,6 +1,6 @@
 // Radio and plan texts. Display only, no game rules (architecture rule 3).
 import { gridRef } from "./format";
-import { has, t, type TextKey } from "./i18n";
+import { has, t, tm, type TextKey } from "./i18n";
 import { reliabilityText, strengthText } from "./intel";
 import type { Action, Codeword, Command, Gap, Report, ReportKind, Tone } from "./types";
 
@@ -103,7 +103,7 @@ export function reportText(kind: ReportKind, gaps: Gap[] = [], tone: Tone = "cal
     case "compromised":
       return toned("report.compromised", tone);
     case "objective_secured":
-      return t("report.objective_secured", { building: name(kind.data.building) });
+      return tm("report.objective_secured", { building: name(kind.data.building) });
     case "objective_not_found":
       return t("report.objective_not_found", { building: name(kind.data.building) });
     case "secure_failed":
@@ -122,7 +122,7 @@ export function reportText(kind: ReportKind, gaps: Gap[] = [], tone: Tone = "cal
       return toned("report.confirm_order", tone, { action: t(`cmd.${kind.data.action === "set_route" ? "advance" : kind.data.action}`) });
     case "sitrep":
       return toned(`report.sitrep.${kind.data.moving ? "moving" : "static"}`, tone, { pos: pos(kind.data.pos) }) +
-        (kind.data.escorting ? ` ${t("report.sitrep.escorting")}` : "");
+        (kind.data.escorting ? ` ${tm("report.sitrep.escorting")}` : "");
     case "taking_cover":
       return toned("report.taking_cover", tone, { id: `C${kind.data.contact}` });
     case "moving_on":

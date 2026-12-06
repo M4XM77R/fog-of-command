@@ -2,11 +2,12 @@
 // acknowledgement tones, no music). No audio files. Display only, no game rules.
 import type { RadioEntry } from "./types";
 
-const STORAGE_KEY = "fog.muted";
-
 let ctx: AudioContext | null = null;
 let noise: AudioBuffer | null = null;
-let muted = localStorage.getItem(STORAGE_KEY) === "1";
+/** From the settings (stored by the backend). */
+let muted = false;
+/** 0 to 1, multiplies every sound. */
+let master = 0.7;
 
 /** Browsers only allow sound after a user gesture: call this from one. */
 export function wake(): void {
@@ -24,18 +25,17 @@ export function wake(): void {
   if (ctx.state === "suspended") void ctx.resume();
 }
 
-export function isMuted(): boolean {
-  return muted;
-}
 
-export function setMuted(value: boolean): void {
-  muted = value;
-  localStorage.setItem(STORAGE_KEY, value ? "1" : "0");
+/** Applies the sound settings: on/off and volume (0 to 100). */
+export function configure(sound: boolean, volume: number): void {
+  muted = !sound;
+  master = Math.max(0, Math.min(100, volume)) / 100;
 }
 
 /** Band-passed noise: the hiss of an open channel. `crackle` makes it break up. */
 function hiss(seconds: number, volume: number, crackle = false): void {
   if (!ctx || !noise || muted) return;
+  volume *= master;
   const src = ctx.createBufferSource();
   src.buffer = noise;
   const band = ctx.createBiquadFilter();
@@ -60,6 +60,7 @@ function hiss(seconds: number, volume: number, crackle = false): void {
 /** A short tone, e.g. the acknowledgement beep. */
 function beep(freq: number, at: number, seconds: number, volume: number): void {
   if (!ctx || muted) return;
+  volume *= master;
   const osc = ctx.createOscillator();
   osc.type = "sine";
   osc.frequency.value = freq;
@@ -103,4 +104,21 @@ export function play(entries: RadioEntry[]): void {
     default:
       hiss(0.25, 0.06);
   }
+}
+
+/** A distant radio snippet for the main menu: static, sometimes a beep. */
+export function ambience(): void {
+  if (!ctx || muted) return;
+  hiss(0.2 + Math.random() * 0.5, 0.025, Math.random() < 0.4);
+  if (Math.random() < 0.3) beep(1200, 0.4, 0.06, 0.03);
+}
+
+/** A key click for the typewriter in the intro. */
+export function tick(): void {
+  hiss(0.015, 0.05);
+}
+
+/** Menu cursor moved or something was chosen. */
+export function blip(): void {
+  beep(900, 0, 0.04, 0.04);
 }

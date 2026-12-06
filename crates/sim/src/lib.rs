@@ -10,18 +10,20 @@ mod geom;
 mod history;
 mod intel;
 mod mission;
+mod phase;
 mod picture;
 mod plan;
 mod radio;
 mod replay;
 mod report;
 mod sim;
+mod tutorial;
 mod world;
 
 pub use command::{Action, ActionKind, Codeword, CodewordOrder, Command, ScheduledCommand};
 pub use debrief::{
     BuildingTruth, Criterion, Debrief, Detail, EnemyTruth, FailReason, Grade, Grading, IntelCheck,
-    Outcome, UnitTruth,
+    Outcome, UnitTruth, Verdict,
 };
 pub use geom::{Pos, Tick, Waypoint};
 pub use history::{History, Marker, MarkerKind, StressCurve, Unscrambled};
@@ -31,6 +33,7 @@ pub use mission::{
     MissionError, OccupantSpec, PhaseLineSpec, Point, PostSpec, RadioSpec, ReconSpec, SquadSpec,
     StressSpec, VariantSpec, WaypointSpec,
 };
+pub use phase::Phase;
 pub use picture::{
     Area, Briefing, BuildingEntry, BuildingReport, ChannelView, ContactEntry, Experience,
     ObjectiveTip, OrderState, OrderStatus, PhaseLine, PlayerPicture, PositionFix, RadioEntry,
@@ -41,3 +44,4 @@ pub use radio::Speaker;
 pub use replay::{EnemyFrame, Replay, ReplayFrame, TruthFrame, UnitFrame};
 pub use report::{Gap, Report, ReportKind, SecureFailure, Tone};
 pub use sim::Simulation;
+pub use tutorial::{Event, Highlight, StepSpec, Trigger, Tutorial, TutorialSpec, TutorialView};

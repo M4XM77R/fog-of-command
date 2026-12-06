@@ -1,9 +1,45 @@
 // The only place that talks to the Tauri backend.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Command, Phase, Plan, ReplayFrame, Tick, Update, View } from "./types";
+import type {
+  Command,
+  MissionEntry,
+  Phase,
+  Plan,
+  Progress,
+  ReplayFrame,
+  Settings,
+  Tick,
+  Update,
+  View,
+} from "./types";
 
-export const getView = (): Promise<View> => invoke<View>("get_view");
+/** The open mission, or `null` in the main menu. */
+export const getView = (): Promise<View | null> => invoke<View | null>("get_view");
+
+export const listMissions = (): Promise<MissionEntry[]> => invoke<MissionEntry[]>("list_missions");
+
+/** Opens a mission at its briefing, with a new night. */
+export const openMission = (id: string): Promise<View> => invoke<View>("open_mission", { id });
+
+/** Back to the main menu. */
+export const closeMission = (): Promise<void> => invoke("close_mission");
+
+export const tutorialContinue = (): Promise<View> => invoke<View>("tutorial_continue");
+
+export const tutorialSkip = (): Promise<View> => invoke<View>("tutorial_skip");
+
+export const getSettings = (): Promise<Settings> => invoke<Settings>("get_settings");
+
+/** Stores the settings; returns them as the backend kept them. */
+export const saveSettings = (settings: Settings): Promise<Settings> =>
+  invoke<Settings>("save_settings", { settings });
+
+export const getProgress = (): Promise<Progress> => invoke<Progress>("get_progress");
+
+export const markIntroSeen = (): Promise<void> => invoke("mark_intro_seen");
+
+export const quit = (): Promise<void> => invoke("quit");
 
 export const issueCommand = (command: Command): Promise<void> =>
   invoke("issue_command", { command });

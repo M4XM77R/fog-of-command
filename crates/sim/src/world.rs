@@ -877,7 +877,11 @@ impl WorldState {
                 self.civilians_endangered = true;
                 self.rule_violations += 1;
             }
-            let report = if building.objective && self.objective == Objective::Held {
+            let report = if building.objective && self.objective == (Objective::Secured { by: i }) {
+                // The squad already has her: it says so again (the first report
+                // may have been lost on the radio), instead of "not found".
+                ReportKind::ObjectiveSecured { building: name }
+            } else if building.objective && self.objective == Objective::Held {
                 let pos = building.pos();
                 let squads_there = self
                     .units

@@ -7,7 +7,7 @@
   import { replayFrame } from "../api";
   import { game } from "../game.svelte";
   import { clock, duration } from "../format";
-  import { has, t } from "../i18n";
+  import { has, t, tm } from "../i18n";
   import { strengthText } from "../intel";
   import type {
     Debrief,
@@ -21,6 +21,7 @@
     ReportKind,
   } from "../types";
   import PhaseBar from "./PhaseBar.svelte";
+  import VerdictBadge from "../menu/VerdictBadge.svelte";
 
   let {
     debrief,
@@ -53,7 +54,8 @@
     try {
       frame = await replayFrame(tick);
     } catch (e) {
-      game.error = typeof e === "string" ? e : JSON.stringify(e);
+      // A late answer after leaving the debrief (new mission, menu) is no error.
+      if (!gone) game.error = typeof e === "string" ? e : JSON.stringify(e);
     } finally {
       loading = false;
     }
@@ -73,7 +75,12 @@
     at = Math.min(debrief.ended_at, at + speed);
     if (at >= debrief.ended_at) playing = false;
   }, 100);
-  onDestroy(() => clearInterval(timer));
+  let gone = false;
+  onDestroy(() => {
+    gone = true;
+    wanted = null;
+    clearInterval(timer);
+  });
 
   function togglePlay() {
     if (!playing && at >= debrief.ended_at) at = 0;
@@ -103,13 +110,35 @@
     return samples.map((v, i) => `${(i * SAMPLE_TICKS * 100) / Math.max(1, debrief.ended_at)},${100 - v}`).join(" ");
   }
 
+  // --- Story (M6): what came of it. Text only, chosen by outcome and grades. ---
+  function story(part: string): string | null {
+    const key = `story.${picture.briefing.text_key}.${part}`;
+    return picture.briefing.text_key && has(key) ? t(key) : null;
+  }
+  const epilogue = $derived(
+    (debrief.outcome.type === "failed" ? story(`epilogue.failed.${debrief.outcome.reason}`) : null) ??
+      story(`epilogue.${debrief.outcome.type}`),
+  );
+  /** One line for each thing that went wrong, if the mission has words for it. */
+  const consequences = $derived(
+    debrief.gradings
+      .filter((g) => g.grade === "bad" || (g.criterion === "rules" && g.grade !== "good"))
+      .map((g) => story(`consequence.${g.criterion}`))
+      .filter((line): line is string => line !== null),
+  );
+  const next = $derived(game.missions.find((m) => m.id === game.nextMission) ?? null);
+  function missionTitle(key: string | null, name: string): string {
+    const k = `mission.${key}.title`;
+    return key && has(k) ? t(k) : name;
+  }
+
   function variantText(v: string): string {
     const key = `variant.${v}`;
     return has(key) ? t(key) : v;
   }
 
   function outcomeText(o: Outcome): string {
-    return o.type === "failed" ? t(`outcome.failed.${o.reason}`) : t(`outcome.${o.type}`);
+    return o.type === "failed" ? tm(`outcome.failed.${o.reason}`) : tm(`outcome.${o.type}`);
   }
 
   function detailText(d: Detail): string {
@@ -123,7 +152,7 @@
       case "violations":
         return t("detail.violations", { n: d.count });
       case "time_left":
-        return t("detail.time_left", { time: duration(d.left) });
+        return debrief.time_limit === 0 ? t("detail.no_limit") : t("detail.time_left", { time: duration(d.left) });
       case "dawn":
         return t("detail.dawn");
     }
@@ -132,9 +161,17 @@
 
 <div class="screen">
   <header>
-    <PhaseBar nextLabel={t("nav.restart_new")} onnext={() => game.restart(false)}>
+    <PhaseBar
+      nextLabel={next ? t("nav.next_mission", { name: missionTitle(next.text_key, next.name) }) : t("nav.restart_new")}
+      onnext={() => (next ? game.open(next.id) : game.restart(false))}
+    >
       {#snippet extra()}
-        <button onclick={() => game.restart(true)}>{t("nav.restart_same")}</button>
+        <button onclick={() => game.toMenu()}>{t("nav.main_menu")}</button>
+        {#if next}
+          <button onclick={() => game.restart(false)}>{t("nav.again")}</button>
+        {:else}
+          <button onclick={() => game.restart(true)}>{t("nav.restart_same")}</button>
+        {/if}
         <span class="layers" role="group">
           {#each layers as l (l)}
             <button aria-pressed={layer === l} onclick={() => (layer = l)}>{t(`map.layer_${l}`)}</button>
@@ -144,7 +181,14 @@
     </PhaseBar>
   </header>
   <aside>
+    <div class="verdict"><VerdictBadge verdict={debrief.verdict} /></div>
     <h1 class={debrief.outcome.type}>{outcomeText(debrief.outcome)}</h1>
+    {#if epilogue}
+      <p class="epilogue">{epilogue}</p>
+    {/if}
+    {#each consequences as line, i (i)}
+      <p class="epilogue consequence">{line}</p>
+    {/each}
     <p class="mono dim">
       {t("debrief.ended", { time: clock(debrief.ended_at) })} ·
       {debrief.alarm_at !== null ? t("debrief.alarm", { time: clock(debrief.alarm_at) }) : t("debrief.no_alarm")}
@@ -158,7 +202,7 @@
     </p>
 
     <h2>{t("debrief.grades")}</h2>
-    <table>
+    <table data-tutorial="grades">
       <tbody>
         {#each debrief.gradings as g (g.criterion)}
           <tr class={g.grade}>
@@ -215,13 +259,13 @@
       {#each debrief.buildings as b (b.name)}
         <li>
           {t("debrief.building", { name: b.name, civilians: b.civilians, guards: b.guards })}{b.objective
-            ? ` · ${t("debrief.objective_here")}`
+            ? ` · ${tm("debrief.objective_here")}`
             : ""}
         </li>
       {/each}
     </ul>
   </aside>
-  <main>
+  <main data-tutorial="map">
     <MapView
       briefing={picture.briefing}
       picture={frame?.picture ?? picture}
@@ -233,7 +277,7 @@
     />
   </main>
   <aside class="radio"><RadioLog briefing={picture.briefing} entries={shownEntries} {unscrambled} /></aside>
-  <footer class="replay">
+  <footer class="replay" data-tutorial="replay">
     <h2>{t("replay.title")}</h2>
     <button class="play mono" onclick={togglePlay}>{playing ? t("replay.pause") : t("replay.play")}</button>
     <span class="speeds" role="group">
@@ -262,6 +306,20 @@
 </div>
 
 <style>
+  .verdict {
+    margin-bottom: 10px;
+  }
+  .epilogue {
+    margin: 0 0 10px;
+    padding-left: 10px;
+    border-left: 2px solid var(--line);
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-line;
+  }
+  .consequence {
+    border-left-color: var(--enemy);
+  }
   .screen {
     display: grid;
     height: 100%;

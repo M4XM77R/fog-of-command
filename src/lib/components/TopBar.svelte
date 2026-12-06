@@ -23,6 +23,7 @@
 </script>
 
 <div class="bar">
+  <button class="menu mono" onclick={() => (game.menuOpen = true)} title={t("nav.menu_key")}>☰</button>
   <span class="mission">{t("top.mission", { name: briefing.mission })}</span>
   <span class="clock mono">{clock(game.time)}</span>
   {#if briefing.time_limit > 0}
@@ -47,7 +48,7 @@
   </span>
   {#if briefing.radio_net}
     <!-- The channel: who talks, how long still, and how many of Control's calls wait. -->
-    <span class="channel mono" class:busy={speaker !== null} class:static={speaker?.kind === "static"}>
+    <span class="channel mono" data-tutorial="channel" class:busy={speaker !== null} class:static={speaker?.kind === "static"}>
       <span class="dim">{t("top.channel")}</span>
       {#if speaker}
         {speaker.text} <span class="dim">{t("top.channel_left", { s: speaker.left })}</span>
@@ -118,6 +119,7 @@
   .waiting {
     color: var(--unknown);
   }
+  .menu,
   .mute {
     padding: 2px 10px;
     font-size: 12px;

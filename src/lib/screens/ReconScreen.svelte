@@ -27,7 +27,7 @@
 
 <div class="screen">
   <header><PhaseBar back="mission" next="planning" /></header>
-  <aside>
+  <aside data-tutorial="sidebar">
     <h2 class="points mono" class:over={left < 0}>
       {t("recon.points", { left, total: menu.budget.points })}
     </h2>
@@ -85,7 +85,7 @@
 
     <p class="hint lock">{t("recon.lock")}</p>
   </aside>
-  <main>
+  <main data-tutorial="map">
     <MapView {briefing} postSites={menu.post_sites} postRange={menu.post_range} chosenSite={plan.recon.post} />
   </main>
 </div>

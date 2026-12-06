@@ -21,9 +21,12 @@
   } = $props();
 
   const phases: Phase[] = ["mission", "recon", "planning", "briefing", "running", "debrief"];
+  /** The "what to do here" line, unless switched off or the instructor is talking. */
+  const hint = $derived((game.settings?.hints ?? true) && !game.tutorial?.step);
 </script>
 
-<div class="bar">
+<div class="bar" data-tutorial="phase_bar">
+  <button class="menu mono" onclick={() => (game.menuOpen = true)} title={t("nav.menu_key")}>☰</button>
   <span class="mission">{game.briefing?.mission}</span>
   <ol class="steps">
     {#each phases as p (p)}
@@ -44,6 +47,9 @@
     </button>
   {/if}
 </div>
+{#if hint}
+  <p class="hint">{t(`hint.${game.phase}`)}</p>
+{/if}
 
 <style>
   .bar {
@@ -70,6 +76,16 @@
   }
   .spacer {
     flex: 1;
+  }
+  .menu {
+    padding: 4px 10px;
+  }
+  .hint {
+    margin: 0;
+    padding: 6px 16px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--own);
   }
   .error {
     color: var(--enemy);

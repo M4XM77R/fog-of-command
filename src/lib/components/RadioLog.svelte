@@ -1,6 +1,6 @@
 <script lang="ts">
   import { clock, clockTenths } from "../format";
-  import { t } from "../i18n";
+  import { t, tm } from "../i18n";
   import { reliabilityText, strengthText } from "../intel";
   import { gridRef } from "../format";
   import { heardText, isAlert, orderText, reportText } from "../text";
@@ -48,7 +48,7 @@
         <span class="time">{t("radio.briefing")}</span>
         <span class="from">{t("radio.informant")}</span>
         <span class="text">
-          {t("mission.tip", { id: tip.id, building: tip.building })} ({reliabilityText(tip.reliability)})
+          {tm("mission.tip", { id: tip.id, building: tip.building })} ({reliabilityText(tip.reliability)})
           <span class="seen">{t("report.seen_at", { time: clock(tip.observed) })}</span>
         </span>
       </li>

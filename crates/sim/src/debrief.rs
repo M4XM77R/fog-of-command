@@ -71,6 +71,39 @@ pub struct Grading {
     pub detail: Detail,
 }
 
+/// The assessment in one word, from the outcome and the grades (M6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// Failed, or a rule of engagement broken.
+    Inquiry,
+    /// Accomplished with a failed criterion, or aborted cleanly.
+    UnderReview,
+    /// Accomplished, nothing failed.
+    Satisfactory,
+    /// Accomplished, everything good.
+    Commendation,
+}
+
+impl Verdict {
+    /// A clean, timely abort is no failure (DESIGN.md, pillar 4): it gets
+    /// `UnderReview`, never `Inquiry`.
+    pub fn of(outcome: Outcome, gradings: &[Grading]) -> Self {
+        let rules_broken = gradings
+            .iter()
+            .any(|g| g.criterion == Criterion::Rules && g.grade != Grade::Good);
+        let any = |grade: Grade| gradings.iter().any(|g| g.grade == grade);
+        match outcome {
+            Outcome::Failed { .. } => Verdict::Inquiry,
+            _ if rules_broken => Verdict::Inquiry,
+            Outcome::Aborted => Verdict::UnderReview,
+            Outcome::Success if any(Grade::Bad) => Verdict::UnderReview,
+            Outcome::Success if any(Grade::Partial) => Verdict::Satisfactory,
+            Outcome::Success => Verdict::Commendation,
+        }
+    }
+}
+
 /// Finishing with at least this much time left counts as good.
 pub const GOOD_TIME_LEFT: Tick = Tick::from_secs(10 * 60);
 
@@ -112,6 +145,7 @@ pub struct IntelCheck {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Debrief {
     pub outcome: Outcome,
+    pub verdict: Verdict,
     pub ended_at: Tick,
     pub time_limit: Tick,
     pub gradings: Vec<Grading>,
@@ -235,6 +269,7 @@ impl Debrief {
 
         Self {
             outcome,
+            verdict: Verdict::of(outcome, &gradings),
             ended_at,
             time_limit,
             gradings,
@@ -292,6 +327,58 @@ fn time_grading(outcome: Outcome, ended_at: Tick, limit: Tick) -> Grading {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn grades(pairs: &[(Criterion, Grade)]) -> Vec<Grading> {
+        pairs
+            .iter()
+            .map(|&(criterion, grade)| Grading {
+                criterion,
+                grade,
+                detail: Detail::Dawn,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn verdict_follows_outcome_and_grades() {
+        use Criterion::*;
+        use Grade::*;
+        let all_good = grades(&[
+            (Mission, Good),
+            (OwnPeople, Good),
+            (Civilians, Good),
+            (Rules, Good),
+            (Time, Good),
+        ]);
+        assert_eq!(
+            Verdict::of(Outcome::Success, &all_good),
+            Verdict::Commendation
+        );
+        let late = grades(&[(Mission, Good), (Rules, Good), (Time, Partial)]);
+        assert_eq!(Verdict::of(Outcome::Success, &late), Verdict::Satisfactory);
+        let spotted = grades(&[(Mission, Good), (Rules, Good), (OwnPeople, Bad)]);
+        assert_eq!(
+            Verdict::of(Outcome::Success, &spotted),
+            Verdict::UnderReview
+        );
+        let broken = grades(&[(Mission, Good), (Rules, Partial)]);
+        assert_eq!(Verdict::of(Outcome::Success, &broken), Verdict::Inquiry);
+        let clean_abort = grades(&[(Mission, Partial), (Rules, Good), (OwnPeople, Bad)]);
+        assert_eq!(
+            Verdict::of(Outcome::Aborted, &clean_abort),
+            Verdict::UnderReview,
+            "abort is legitimate"
+        );
+        assert_eq!(Verdict::of(Outcome::Aborted, &broken), Verdict::Inquiry);
+        let dawn = Outcome::Failed {
+            reason: FailReason::Dawn,
+        };
+        assert_eq!(Verdict::of(dawn, &all_good), Verdict::Inquiry);
+        assert!(
+            Verdict::Commendation > Verdict::Satisfactory
+                && Verdict::UnderReview > Verdict::Inquiry
+        );
+    }
 
     #[test]
     fn time_is_good_with_ten_minutes_left_and_bad_at_dawn() {

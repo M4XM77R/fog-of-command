@@ -12,6 +12,15 @@
   import PlanningScreen from "./lib/screens/PlanningScreen.svelte";
   import BriefingScreen from "./lib/screens/BriefingScreen.svelte";
   import DebriefScreen from "./lib/screens/DebriefScreen.svelte";
+  import TitleScreen from "./lib/menu/TitleScreen.svelte";
+  import IntroScreen from "./lib/menu/IntroScreen.svelte";
+  import OperationsScreen from "./lib/menu/OperationsScreen.svelte";
+  import SettingsScreen from "./lib/menu/SettingsScreen.svelte";
+  import ControlsScreen from "./lib/menu/ControlsScreen.svelte";
+  import TutorialCard from "./lib/menu/TutorialCard.svelte";
+  import PauseMenu from "./lib/menu/PauseMenu.svelte";
+  import HelpOverlay from "./lib/menu/HelpOverlay.svelte";
+  import { fade } from "svelte/transition";
   import type { Pos } from "./lib/types";
   import { wake } from "./lib/sound";
 
@@ -26,9 +35,10 @@
     };
   });
 
-  // Select the first unit once the mission runs.
+  // Select the first unit once the mission runs; forget it when the mission closes.
   $effect(() => {
-    if (game.picture && selected === null) selected = game.picture.units[0]?.callsign ?? null;
+    if (!game.picture) selected = null;
+    else if (selected === null) selected = game.picture.units[0]?.callsign ?? null;
   });
 
   function onKeydown(event: KeyboardEvent) {
@@ -36,6 +46,23 @@
     if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
     if (event.key === "m" || event.key === "M") {
       game.toggleMute();
+      return;
+    }
+    if (game.screen !== "mission") return;
+    if (event.key === "Escape") {
+      if (game.helpOpen) game.helpOpen = false;
+      else game.menuOpen = !game.menuOpen;
+      return;
+    }
+    if (event.key === "F1" || event.key === "?") {
+      event.preventDefault();
+      game.helpOpen = !game.helpOpen;
+      return;
+    }
+    if (game.menuOpen || game.helpOpen) return;
+    if (event.key === "Enter" && game.tutorial?.step?.until.type === "continue") {
+      event.preventDefault();
+      void game.continueTutorial();
       return;
     }
     if (game.phase !== "running" || !game.picture) return;
@@ -59,38 +86,70 @@
 
 <svelte:window onkeydown={onKeydown} onpointerdown={wake} />
 
-{#if !game.ready || !game.briefing || !game.plan || !game.menu}
+{#if !game.ready}
   <p class="connecting mono">{t("app.connecting")}</p>
-{:else if game.phase === "mission"}
-  <MissionScreen briefing={game.briefing} />
-{:else if game.phase === "recon"}
-  <ReconScreen briefing={game.briefing} menu={game.menu} />
-{:else if game.phase === "planning"}
-  <PlanningScreen briefing={game.briefing} />
-{:else if game.phase === "briefing"}
-  <BriefingScreen briefing={game.briefing} menu={game.menu} />
-{:else if game.phase === "debrief" && game.debrief && game.picture}
-  <DebriefScreen debrief={game.debrief} picture={game.picture} entries={game.radioLog} />
-{:else if game.picture}
-  {@const picture = game.picture}
-  <div class="layout">
-    <header><TopBar briefing={picture.briefing} /></header>
-    <aside class="units">
-      <UnitList {picture} time={game.time} bind:selected />
-    </aside>
-    <main>
-      <MapView briefing={picture.briefing} {picture} time={game.time} {selected} {mapPoints} {onpick} extent={game.menu.post_sites.map((s) => s.pos)} />
-    </main>
-    <aside class="radio"><RadioLog briefing={picture.briefing} entries={game.radioLog} /></aside>
-    <footer>
-      <CommandBar {picture} bind:selected bind:mapPoints />
-    </footer>
-  </div>
 {:else}
-  <p class="connecting mono">{t("app.connecting")}</p>
+  {#key `${game.screen}:${game.phase}`}
+    <div class="screen" in:fade={{ duration: 250 }}>
+      {#if game.screen === "title"}
+        <TitleScreen />
+      {:else if game.screen === "intro"}
+        <IntroScreen />
+      {:else if game.screen === "operations"}
+        <OperationsScreen />
+      {:else if game.screen === "settings"}
+        <SettingsScreen />
+      {:else if game.screen === "controls"}
+        <ControlsScreen />
+      {:else if !game.briefing || !game.plan || !game.menu}
+        <p class="connecting mono">{t("app.connecting")}</p>
+      {:else if game.phase === "mission"}
+        <MissionScreen briefing={game.briefing} />
+      {:else if game.phase === "recon"}
+        <ReconScreen briefing={game.briefing} menu={game.menu} />
+      {:else if game.phase === "planning"}
+        <PlanningScreen briefing={game.briefing} />
+      {:else if game.phase === "briefing"}
+        <BriefingScreen briefing={game.briefing} menu={game.menu} />
+      {:else if game.phase === "debrief" && game.debrief && game.picture}
+        <DebriefScreen debrief={game.debrief} picture={game.picture} entries={game.radioLog} />
+      {:else if game.picture}
+        {@const picture = game.picture}
+        <div class="layout">
+          <header data-tutorial="top_bar"><TopBar briefing={picture.briefing} /></header>
+          <aside class="units" data-tutorial="units">
+            <UnitList {picture} time={game.time} bind:selected />
+          </aside>
+          <main data-tutorial="map">
+            <MapView briefing={picture.briefing} {picture} time={game.time} {selected} {mapPoints} {onpick} extent={game.menu.post_sites.map((s) => s.pos)} />
+          </main>
+          <aside class="radio" data-tutorial="radio"><RadioLog briefing={picture.briefing} entries={game.radioLog} /></aside>
+          <footer data-tutorial="orders">
+            <CommandBar {picture} bind:selected bind:mapPoints />
+          </footer>
+        </div>
+      {:else}
+        <p class="connecting mono">{t("app.connecting")}</p>
+      {/if}
+    </div>
+  {/key}
+  {#if game.screen === "mission"}
+    {#if game.tutorial?.step && !game.menuOpen}
+      <TutorialCard tutorial={game.tutorial} />
+    {/if}
+    {#if game.menuOpen}
+      <PauseMenu />
+    {/if}
+    {#if game.helpOpen}
+      <HelpOverlay />
+    {/if}
+  {/if}
 {/if}
 
 <style>
+  .screen {
+    height: 100%;
+  }
   .layout {
     display: grid;
     height: 100%;

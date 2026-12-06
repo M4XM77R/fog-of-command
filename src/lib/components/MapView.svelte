@@ -2,7 +2,7 @@
   // Draws what the player knows: the briefed map, the plan or the reported picture.
   // The truth only appears in the debrief, from the `Debrief` the backend sends then.
   import { age, fade, metres } from "../format";
-  import { t } from "../i18n";
+  import { t, tm } from "../i18n";
   import { buildingText } from "../text";
   import type {
     BuildingEntry,
@@ -273,11 +273,11 @@
           <text class="info" x={u * 2.2} y={u * 1.1} font-size={u * 0.9}>{buildingText(b.report.persons, b.report.armed)}</text>
         {/if}
         {#each tips as tip, k (tip.id)}
-          <text class="tip" x={-u * 1.6} y={-u * (1.7 + k * 1.1)} font-size={u * 0.9}>{t("map.tip", { id: tip.id })}</text>
+          <text class="tip" x={-u * 1.6} y={-u * (1.7 + k * 1.1)} font-size={u * 0.9}>{tm("map.tip", { id: tip.id })}</text>
         {/each}
         {#if truth}
           <text class="truth" x={-u * 1.6} y={u * 2.6} font-size={u * 0.9}>
-            {t("debrief.occupants", { civilians: truth.civilians, guards: truth.guards })}{truth.objective ? ` · ${t("debrief.objective_here")}` : ""}
+            {t("debrief.occupants", { civilians: truth.civilians, guards: truth.guards })}{truth.objective ? ` · ${tm("debrief.objective_here")}` : ""}
           </text>
         {/if}
       </g>

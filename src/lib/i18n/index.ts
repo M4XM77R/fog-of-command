@@ -22,3 +22,20 @@ export function t(key: TextKey, params: Record<string, string | number> = {}): s
 export function has(key: string): key is TextKey {
   return key in en;
 }
+
+/** Text key of the open mission: its own wording wins over the generic one. */
+let missionKey: string | null = null;
+
+export function setMissionKey(key: string | null): void {
+  missionKey = key;
+}
+
+/**
+ * Like `t`, but the open mission may word it its own way:
+ * `mission.<text key>.<key>` if the language file has it (e.g. the training
+ * calls its objective a dummy, not the engineer).
+ */
+export function tm(key: TextKey, params: Record<string, string | number> = {}): string {
+  const own = `mission.${missionKey}.${key}`;
+  return missionKey && has(own) ? t(own, params) : t(key, params);
+}

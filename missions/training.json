@@ -1,0 +1,380 @@
+{
+  "name": "Dry Run",
+  "text_key": "training",
+  "next_mission": "nightlight",
+  "fixed_seed": 7,
+  "time_limit_s": 0,
+  "squads": [
+    {
+      "callsign": "Eagle",
+      "start": {
+        "x_m": 0,
+        "y_m": 0
+      },
+      "speed_mm_per_s": 1400,
+      "speed_jitter_mm_per_s": 300,
+      "spot_range_m": 50,
+      "stress_factor_pct": 70,
+      "route": [
+        {
+          "name": "Track",
+          "x_m": 60,
+          "y_m": 80
+        },
+        {
+          "name": "Gully",
+          "x_m": 150,
+          "y_m": 150
+        },
+        {
+          "name": "Door",
+          "x_m": 232,
+          "y_m": 242
+        }
+      ]
+    }
+  ],
+  "position_report_interval_s": 45,
+  "radio_delay_s": {
+    "min": 1,
+    "max": 2
+  },
+  "enemies": [
+    {
+      "id": "red-team",
+      "strength": 2,
+      "start": {
+        "x_m": 215,
+        "y_m": 175
+      },
+      "patrol": [
+        {
+          "x_m": 285,
+          "y_m": 205
+        }
+      ],
+      "speed_mm_per_s": 500
+    }
+  ],
+  "enemy_detect_range_m": 0,
+  "intel": [
+    {
+      "cost": 0,
+      "reliability": "probable",
+      "observed_s": -1800,
+      "says": {
+        "type": "objective_in",
+        "building": "Training House"
+      }
+    },
+    {
+      "cost": 1,
+      "reliability": "probable",
+      "observed_s": -1200,
+      "says": {
+        "type": "enemy",
+        "pos": {
+          "x_m": 300,
+          "y_m": 320
+        },
+        "strength": 3
+      }
+    }
+  ],
+  "recon": {
+    "points": 3,
+    "post_cost": 2,
+    "drone_s_per_point": 120
+  },
+  "drone": {
+    "callsign": "Hawk",
+    "base": {
+      "x_m": -20,
+      "y_m": -20
+    },
+    "speed_mm_per_s": 12000,
+    "spot_range_m": 80
+  },
+  "observation_post": {
+    "callsign": "Owl",
+    "spot_range_m": 150,
+    "sites": [
+      {
+        "name": "Tower",
+        "x_m": 330,
+        "y_m": 180
+      },
+      {
+        "name": "Ridge",
+        "x_m": 100,
+        "y_m": 270
+      }
+    ]
+  },
+  "buildings": [
+    {
+      "name": "Training House",
+      "x_m": 240,
+      "y_m": 250,
+      "objective": true
+    },
+    {
+      "name": "Range Hut",
+      "x_m": 40,
+      "y_m": 200,
+      "civilians": 2
+    }
+  ],
+  "exfil": {
+    "name": "Range Gate",
+    "x_m": 20,
+    "y_m": -20,
+    "radius_m": 20
+  },
+  "phase_lines": [
+    {
+      "name": "Grey",
+      "from": {
+        "x_m": -50,
+        "y_m": 120
+      },
+      "to": {
+        "x_m": 350,
+        "y_m": 120
+      }
+    }
+  ],
+  "no_go_zones": [
+    {
+      "name": "Ammo Store",
+      "x_m": 120,
+      "y_m": 40,
+      "radius_m": 20
+    }
+  ],
+  "alarm_evacuate_s": 0,
+  "secure_range_m": 15,
+  "secure_s": 20,
+  "radio": {
+    "control": {
+      "x_m": 0,
+      "y_m": 0
+    },
+    "base_garble_pct": 3,
+    "range_garble_pct": 10,
+    "range_m": 400,
+    "stress_garble_pct": 10,
+    "dead_zones": [
+      {
+        "name": "Gully",
+        "x_m": 150,
+        "y_m": 150,
+        "radius_m": 30
+      }
+    ]
+  },
+  "stress": {
+    "new_contact": 15,
+    "near_per_s": 1,
+    "near_m": 25,
+    "alarm": 25,
+    "cut_off_per_10s": 5,
+    "cut_off_after_s": 60,
+    "say_again": 5,
+    "spotted_again": 15,
+    "calm_per_10s": 1
+  },
+  "tutorial": {
+    "steps": [
+      {
+        "text": "welcome",
+        "chapter": 1
+      },
+      {
+        "text": "order",
+        "chapter": 1,
+        "highlight": "sidebar"
+      },
+      {
+        "text": "map",
+        "chapter": 1,
+        "highlight": "map"
+      },
+      {
+        "text": "to_recon",
+        "chapter": 1,
+        "highlight": "phase_bar",
+        "until": {
+          "type": "phase",
+          "phase": "recon"
+        }
+      },
+      {
+        "text": "recon",
+        "chapter": 1,
+        "highlight": "sidebar"
+      },
+      {
+        "text": "recon_tip",
+        "chapter": 1,
+        "highlight": "sidebar"
+      },
+      {
+        "text": "to_planning",
+        "chapter": 1,
+        "highlight": "phase_bar",
+        "until": {
+          "type": "phase",
+          "phase": "planning"
+        }
+      },
+      {
+        "text": "route",
+        "chapter": 1,
+        "highlight": "map"
+      },
+      {
+        "text": "codewords",
+        "chapter": 1,
+        "highlight": "sidebar"
+      },
+      {
+        "text": "to_briefing",
+        "chapter": 1,
+        "highlight": "phase_bar",
+        "until": {
+          "type": "phase",
+          "phase": "briefing"
+        }
+      },
+      {
+        "text": "briefing",
+        "chapter": 1,
+        "highlight": "sidebar"
+      },
+      {
+        "text": "to_running",
+        "chapter": 1,
+        "highlight": "phase_bar",
+        "until": {
+          "type": "phase",
+          "phase": "running"
+        }
+      },
+      {
+        "text": "clock",
+        "chapter": 2,
+        "highlight": "top_bar"
+      },
+      {
+        "text": "pause",
+        "chapter": 2,
+        "highlight": "top_bar",
+        "until": {
+          "type": "paused"
+        }
+      },
+      {
+        "text": "speed",
+        "chapter": 2,
+        "highlight": "top_bar",
+        "until": {
+          "type": "speed_changed"
+        }
+      },
+      {
+        "text": "units",
+        "chapter": 2,
+        "highlight": "units"
+      },
+      {
+        "text": "report",
+        "chapter": 2,
+        "highlight": "orders",
+        "until": {
+          "type": "order",
+          "action": "report"
+        }
+      },
+      {
+        "text": "channel",
+        "chapter": 2,
+        "highlight": "channel",
+        "until": {
+          "type": "sitrep"
+        }
+      },
+      {
+        "text": "radio",
+        "chapter": 2,
+        "highlight": "radio"
+      },
+      {
+        "text": "estimate",
+        "chapter": 2,
+        "highlight": "map"
+      },
+      {
+        "text": "waypoint",
+        "chapter": 2,
+        "highlight": "map",
+        "until": {
+          "type": "waypoint_reached"
+        }
+      },
+      {
+        "text": "dead_zone",
+        "chapter": 2,
+        "highlight": "map"
+      },
+      {
+        "text": "contact",
+        "chapter": 3,
+        "highlight": "map",
+        "until": {
+          "type": "contact"
+        }
+      },
+      {
+        "text": "contact_read",
+        "chapter": 3,
+        "highlight": "map"
+      },
+      {
+        "text": "secure",
+        "chapter": 3,
+        "highlight": "orders",
+        "until": {
+          "type": "objective_secured"
+        }
+      },
+      {
+        "text": "home",
+        "chapter": 3,
+        "highlight": "orders",
+        "until": {
+          "type": "phase",
+          "phase": "debrief"
+        }
+      },
+      {
+        "text": "endex",
+        "chapter": 3
+      },
+      {
+        "text": "replay",
+        "chapter": 3,
+        "highlight": "replay"
+      },
+      {
+        "text": "grades",
+        "chapter": 3,
+        "highlight": "grades"
+      },
+      {
+        "text": "real",
+        "chapter": 3
+      }
+    ]
+  }
+}

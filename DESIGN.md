@@ -1,4 +1,4 @@
-# DESIGN.md (Spielname noch offen)
+# DESIGN.md: Fog of Command
 
 ## Idee in einem Satz
 Du bist die Einsatzzentrale: Du planst, briefst und führst per Funk, und du weißt nie ganz sicher, was draußen passiert.
@@ -66,9 +66,15 @@ Auftrag erfüllt, eigene Leute sicher, Zivilisten geschützt, Einsatzregeln eing
 | M3 | Lagebild: Gegner, Verlässlichkeit, verspätete Meldungen | Spieler kann sich nachvollziehbar irren |
 | M4 | Planungsphase und eine komplette Mission | Von Auftrag bis Nachbesprechung spielbar |
 | M5 | Stress, Funkstörungen, Replay | Zwei Durchläufe fühlen sich verschieden an |
+| M6 | Hauptmenü, Tutorial-Mission, Story-Rahmen | Ein neuer Spieler startet das Spiel, lernt im Training alle Bedienelemente ohne Erklärung von außen und spielt danach "Nightlight" mit Story-Einbettung bis zum Epilog |
+
+## Rahmen und Story (ab M6)
+Fiktives Bergland **Valdora**, elf Monate nach einem Waffenstillstand; Schmugglernetze füllen die Lücke. Der Spieler ist die neue Einsatzleitung ("Control") der **Task Unit Lantern**, einer kleinen Rettungseinheit unter internationalem Mandat. Truppführer: Sgt. Ida Brandt (Eagle, erfahren), Cpl. Theo Lindqvist (Viper, frisch). Ausbilder: Maj. Okoro, Rufname "Range". Ablauf: Intro → Training "Dry Run" (endet mit "This is real") → "Nightlight" → Epilog je Ergebnis. Story-Rahmen ohne Kampagne: Einsätze sind frei wählbar, nichts wird freigeschaltet. Ton: nüchtern, ohne Heldenpathos.
+
+Gesamtbewertung in einem Wort: Commendation, Satisfactory, Under Review (auch sauberer Abbruch), Inquiry (gescheitert oder Einsatzregel verletzt).
 
 ## Erste Mission: "Nachtlicht"
-Eine entführte Ingenieurin wird in einem abgelegenen Gehöft in einem fiktiven Land vermutet. Zwei Trupps, eine Drohne mit begrenzter Flugzeit, 40 Minuten bis zum Morgengrauen. Der Informant liegt bei einem Detail falsch.
+Eine entführte Ingenieurin (Dr. Lena Aric, Chefingenieurin des Kaltbach-Staudamms) wird in einem abgelegenen Gehöft in einem fiktiven Land vermutet. Zwei Trupps, eine Drohne mit begrenzter Flugzeit, 40 Minuten bis zum Morgengrauen. Der Informant liegt bei einem Detail falsch.
 
 ## Nicht im ersten Release
 Multiplayer, Spracherkennung, 3D, Kampagne, Missionseditor, KI-generierte Funksprüche.

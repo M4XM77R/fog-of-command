@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## Projekt
-**Name noch offen.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur.
+**Fog of Command.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur.
 Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit lesen.
 
 ## Stack
@@ -9,7 +9,8 @@ Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit le
 - Backend und Simulation: **Rust**
 - Frontend: **Svelte + TypeScript**
 - Karte: SVG
-- Missionen: JSON-Dateien in `missions/`
+- Missionen: JSON-Dateien in `missions/`, im Spiel registriert in `src-tauri/src/lib.rs` (`MISSIONS`)
+- Spielstand: nur Einstellungen und Fortschritt, `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`)
 
 ## Struktur
 ```
@@ -37,8 +38,9 @@ cargo run -p sim --features truth-dump --example run -- 42 --truth   # plus Wahr
 cargo clippy -p sim --all-targets --all-features -- -D warnings   # prüft auch truth-dump
 npm install                                # einmalig, nach Änderungen an package.json
 npm run check                              # svelte-check, Warnungen zählen als Fehler
-npm run tauri dev                          # Fenster, Standardmission missions/nachtlicht.json; Seed pro Lauf neu, FOG_SEED=7 legt den ersten Lauf fest, FOG_MISSION=<pfad.json>
+npm run tauri dev                          # Fenster mit Hauptmenü; Seed pro Lauf neu, FOG_SEED=7 legt den ersten Lauf fest, FOG_MISSION=<pfad.json> springt direkt in eine Mission
 cargo test -p sim --test balance -- --ignored show   # Funkprotokoll des Balance-Bots, SEED=<n>
+cargo test -p sim --test training          # Training "Dry Run" läuft über 25 Seeds bis zum letzten Schritt
 ```
 Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.

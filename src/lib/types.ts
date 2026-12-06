@@ -316,8 +316,12 @@ export interface Grading {
   detail: Detail;
 }
 
+/** The assessment in one word (M6), worst to best. */
+export type Verdict = "inquiry" | "under_review" | "satisfactory" | "commendation";
+
 export interface Debrief {
   outcome: Outcome;
+  verdict: Verdict;
   ended_at: Tick;
   time_limit: Tick;
   gradings: Grading[];
@@ -375,6 +379,10 @@ export type Phase = "mission" | "recon" | "planning" | "briefing" | "running" | 
 
 /** Full state, from `get_view` and the phase commands. */
 export interface View {
+  /** `training`, `nightlight`, ... */
+  mission_id: string;
+  /** Mission the debrief offers next. */
+  next_mission: string | null;
   seed: number;
   phase: Phase;
   paused: boolean;
@@ -386,6 +394,7 @@ export interface View {
   picture: PlayerPicture | null;
   radio_log: RadioEntry[];
   debrief: Debrief | null;
+  tutorial: TutorialView | null;
 }
 
 /** From the `sim://update` event. */
@@ -394,4 +403,81 @@ export interface Update {
   phase: Phase;
   picture: PlayerPicture;
   entries: RadioEntry[];
+  tutorial: TutorialView | null;
+}
+
+// --- M6: training, menu, save file ---
+
+/** Parts of the screen the instructor can point at (`data-tutorial` attributes). */
+export type Highlight =
+  | "phase_bar"
+  | "sidebar"
+  | "map"
+  | "top_bar"
+  | "channel"
+  | "units"
+  | "radio"
+  | "orders"
+  | "replay"
+  | "grades";
+
+export type Trigger =
+  | { type: "continue" }
+  | { type: "phase"; phase: Phase }
+  | { type: "paused" }
+  | { type: "speed_changed" }
+  | { type: "order"; action: ActionKind | null }
+  | { type: "codeword" }
+  | { type: "acknowledged" }
+  | { type: "sitrep" }
+  | { type: "waypoint_reached" }
+  | { type: "route_complete" }
+  | { type: "contact" }
+  | { type: "objective_secured" };
+
+export interface StepSpec {
+  text: string;
+  chapter: number;
+  highlight: Highlight | null;
+  until: Trigger;
+}
+
+export interface TutorialView {
+  /** Step texts are `tutorial.<key>.<step.text>`. */
+  key: string;
+  step: StepSpec | null;
+  index: number;
+  total: number;
+  chapters: number;
+  /** Mission time stands still while the instructor talks. */
+  holds: boolean;
+}
+
+export interface MissionEntry {
+  id: string;
+  name: string;
+  text_key: string | null;
+  training: boolean;
+  time_limit: Tick;
+  squads: number;
+}
+
+export interface Settings {
+  sound: boolean;
+  /** 0 to 100. */
+  volume: number;
+  hints: boolean;
+  start_speed: number;
+  fullscreen: boolean;
+}
+
+export interface MissionRecord {
+  attempts: number;
+  best: Verdict | null;
+}
+
+export interface Progress {
+  intro_seen: boolean;
+  training_done: boolean;
+  missions: Record<string, MissionRecord>;
 }

@@ -1674,6 +1674,25 @@ mod tests {
     }
 
     #[test]
+    fn securing_again_with_her_in_hand_reports_her_secured_again() {
+        let m = op_mission();
+        let plan = plan_with_routes(&m, vec![wp("Barn", 50, 40)], vec![]);
+        let secure = || order("Eagle", Action::Secure("Barn".into()));
+        let mut sim = Simulation::new(&m, 1, &plan, vec![at(700, secure()), at(800, secure())]);
+        let reports = sim.run_until(Tick(900));
+        let secured = ReportKind::ObjectiveSecured {
+            building: "Barn".into(),
+        };
+        assert_eq!(reports.iter().filter(|r| r.kind == secured).count(), 2);
+        assert!(
+            !reports
+                .iter()
+                .any(|r| matches!(r.kind, ReportKind::ObjectiveNotFound { .. }))
+        );
+        assert_eq!(sim.world.alarm, None);
+    }
+
+    #[test]
     fn after_an_alarm_one_squad_alone_cannot_secure() {
         let mut m = op_mission();
         m.enemies = vec![enemy("Guard", 58, 40, &[])];

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { age, duration } from "../format";
-  import { t } from "../i18n";
+  import { t, tm } from "../i18n";
   import { game } from "../game.svelte";
   import { orderText, wordText } from "../text";
   import type { OrderStatus, PlayerPicture, Tick } from "../types";
@@ -43,7 +43,7 @@
         <span class="line alert">⚠ {t("units.compromised")}</span>
       {/if}
       {#if unit.escorting}
-        <span class="line good">★ {t("units.escorting")}</span>
+        <span class="line good">★ {tm("units.escorting")}</span>
       {/if}
       {#if unit.kind === "drone"}
         <span class="line mono">{t("units.flight", { time: duration(flightLeft(unit.launched, unit.status === "grounded")) })}</span>

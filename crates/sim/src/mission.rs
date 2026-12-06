@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::geom::{Pos, Tick, Waypoint};
 use crate::intel::Reliability;
+use crate::tutorial::TutorialSpec;
 
 /// Random stream that picks the variant. The simulation's own streams are 0 to 9.
 const STREAM_VARIANT: u64 = 10;
@@ -84,6 +85,15 @@ pub struct Mission {
     /// Ways the night can be set up. The seed picks one (`Mission::for_seed`).
     #[serde(default)]
     pub variants: Vec<VariantSpec>,
+    /// Training steps (M6). Only the training mission has them.
+    #[serde(default)]
+    pub tutorial: Option<TutorialSpec>,
+    /// Always played with this seed (training: the same run every time).
+    #[serde(default)]
+    pub fixed_seed: Option<u64>,
+    /// Id of the mission the debrief offers next (story order), if any.
+    #[serde(default)]
+    pub next_mission: Option<String>,
     /// Name of the variant this mission was resolved to. Set by `for_seed`.
     #[serde(skip)]
     pub variant: Option<String>,
@@ -431,6 +441,12 @@ impl Mission {
         }
         if self.buildings.iter().filter(|b| b.objective).count() > 1 {
             return Err("only one building can hold the objective".into());
+        }
+        if let Some(tutorial) = &self.tutorial {
+            if self.text_key.is_none() {
+                return Err("a tutorial needs the mission's text_key for its texts".into());
+            }
+            tutorial.check()?;
         }
         Ok(())
     }

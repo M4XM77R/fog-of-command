@@ -1,7 +1,7 @@
 <script lang="ts">
   // What is known about a building: the latest report and any informant tip.
   import { clock } from "../format";
-  import { t } from "../i18n";
+  import { t, tm } from "../i18n";
   import { reliabilityText } from "../intel";
   import { buildingText } from "../text";
   import type { BuildingEntry, ObjectiveTip } from "../types";
@@ -35,7 +35,7 @@
   {/if}
   {#each tips as tip (tip.id)}
     <p class="tip mono">
-      {t("mission.tip", { id: tip.id, building: tip.building })}
+      {tm("mission.tip", { id: tip.id, building: tip.building })}
       ({reliabilityText(tip.reliability)}, {t("report.seen_at", { time: clock(tip.observed) })})
     </p>
   {/each}

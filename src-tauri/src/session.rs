@@ -1,29 +1,12 @@
 //! One mission from briefing to debrief, plus the real-time state around it
 //! (pause, speed). Kept free of Tauri so it can be tested like any other Rust code.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+pub use sim::Phase;
 use sim::{
-    Briefing, Command, Debrief, Mission, Plan, PlanError, PlayerPicture, RadioEntry, ReconMenu,
-    Replay, ReplayFrame, Simulation, Tick,
+    Briefing, Command, Debrief, Event, Mission, Plan, PlanError, PlayerPicture, RadioEntry,
+    ReconMenu, Replay, ReplayFrame, Simulation, Tick, Tutorial, TutorialView, Verdict,
 };
-
-/// The six phases of DESIGN.md ("Spielablauf").
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Phase {
-    /// 1. Read the mission.
-    Mission,
-    /// 2. Spend recon points.
-    Recon,
-    /// 3. Routes, code words, fallback.
-    Planning,
-    /// 4. Pace and behaviour on contact.
-    Briefing,
-    /// 5. Real time with pause.
-    Running,
-    /// 6. Truth next to the picture.
-    Debrief,
-}
 
 /// Game speeds the player can choose: 1:1, x2, x4.
 pub const SPEEDS: [u8; 3] = [1, 2, 4];
@@ -31,6 +14,10 @@ pub const SPEEDS: [u8; 3] = [1, 2, 4];
 /// Everything the UI needs to draw itself from scratch.
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
+    /// Id of the mission (`training`, `nightlight`, ...).
+    pub mission_id: String,
+    /// Mission the debrief offers next, if any.
+    pub next_mission: Option<String>,
     pub seed: u64,
     pub phase: Phase,
     pub paused: bool,
@@ -46,6 +33,8 @@ pub struct View {
     pub radio_log: Vec<RadioEntry>,
     /// Only in the debrief phase (architecture rule 1).
     pub debrief: Option<Debrief>,
+    /// The training's current step, in missions with a tutorial.
+    pub tutorial: Option<TutorialView>,
 }
 
 /// What changed since the last update. Sent to the UI ten times per second.
@@ -56,6 +45,7 @@ pub struct Update {
     pub picture: PlayerPicture,
     /// New radio log entries, in order.
     pub entries: Vec<RadioEntry>,
+    pub tutorial: Option<TutorialView>,
 }
 
 /// Why the UI's request was refused.
@@ -77,6 +67,7 @@ pub enum SessionError {
 }
 
 pub struct Session {
+    id: String,
     /// The mission file as loaded, with all its variants.
     base: Mission,
     /// The night this seed set up. What the player sees is drawn from it.
@@ -89,12 +80,22 @@ pub struct Session {
     speed: u8,
     /// Built when the mission ends.
     replay: Option<Replay>,
+    tutorial: Option<Tutorial>,
 }
 
 impl Session {
-    pub fn new(base: Mission, seed: u64) -> Self {
+    /// A mission with a fixed seed (the training) ignores `seed`.
+    pub fn new(id: &str, base: Mission, seed: u64) -> Self {
+        let seed = base.fixed_seed.unwrap_or(seed);
         let mission = base.for_seed(seed);
+        let tutorial = base
+            .tutorial
+            .as_ref()
+            .zip(base.text_key.as_deref())
+            .map(|(spec, key)| Tutorial::new(spec, key));
         Self {
+            id: id.to_owned(),
+            tutorial,
             plan: Plan::suggested(&mission),
             base,
             mission,
@@ -110,6 +111,8 @@ impl Session {
     pub fn view(&self) -> View {
         let picture = self.sim.as_ref().map(|s| s.picture().clone());
         View {
+            mission_id: self.id.clone(),
+            next_mission: self.base.next_mission.clone(),
             seed: self.seed,
             phase: self.phase,
             paused: self.paused,
@@ -126,6 +129,52 @@ impl Session {
                 Phase::Debrief => self.sim.as_ref().and_then(|s| s.debrief().cloned()),
                 _ => None,
             },
+            tutorial: self.tutorial_view(),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Whether this is a training mission (it has a tutorial).
+    pub fn is_training(&self) -> bool {
+        self.base.tutorial.is_some()
+    }
+
+    /// The verdict once the mission is over (debrief phase only, rule 1).
+    pub fn verdict(&self) -> Option<Verdict> {
+        match self.phase {
+            Phase::Debrief => self
+                .sim
+                .as_ref()
+                .and_then(|s| s.debrief())
+                .map(|d| d.verdict),
+            _ => None,
+        }
+    }
+
+    fn tutorial_view(&self) -> Option<TutorialView> {
+        self.tutorial.as_ref().map(Tutorial::view)
+    }
+
+    /// The player clicked "continue" on the instructor's card.
+    pub fn tutorial_continue(&mut self) {
+        if let Some(t) = &mut self.tutorial {
+            t.observe(Event::Continue);
+        }
+    }
+
+    /// The player skipped the training's steps (the mission goes on).
+    pub fn tutorial_skip(&mut self) {
+        if let Some(t) = &mut self.tutorial {
+            t.skip();
+        }
+    }
+
+    fn observe(&mut self, event: Event<'_>) {
+        if let Some(t) = &mut self.tutorial {
+            t.observe(event);
         }
     }
 
@@ -155,11 +204,13 @@ impl Session {
         }
         self.plan = plan;
         self.phase = phase;
+        self.observe(Event::Phase(phase));
         Ok(())
     }
 
-    /// Starts the mission with the final plan (from the briefing phase).
-    pub fn start(&mut self, plan: Plan) -> Result<(), SessionError> {
+    /// Starts the mission with the final plan (from the briefing phase), at
+    /// the game speed the player set as default.
+    pub fn start(&mut self, plan: Plan, speed: u8) -> Result<(), SessionError> {
         if self.phase != Phase::Briefing {
             return Err(SessionError::WrongPhase { phase: self.phase });
         }
@@ -172,13 +223,15 @@ impl Session {
         self.plan = plan;
         self.phase = Phase::Running;
         self.paused = false;
+        self.speed = if SPEEDS.contains(&speed) { speed } else { 1 };
+        self.observe(Event::Phase(Phase::Running));
         Ok(())
     }
 
     /// Back to the start of the same mission, with the given seed (the same one
     /// to play that night again, a new one for a new night).
     pub fn restart(&mut self, seed: u64) {
-        *self = Session::new(self.base.clone(), seed);
+        *self = Session::new(&self.id, self.base.clone(), seed);
     }
 
     pub fn seed(&self) -> u64 {
@@ -194,12 +247,18 @@ impl Session {
     }
 
     pub fn set_paused(&mut self, paused: bool) {
+        if paused && !self.paused {
+            self.observe(Event::Paused);
+        }
         self.paused = paused;
     }
 
     pub fn set_speed(&mut self, speed: u8) -> Result<(), SessionError> {
         if !SPEEDS.contains(&speed) {
             return Err(SessionError::UnknownSpeed { speed });
+        }
+        if speed != self.speed {
+            self.observe(Event::SpeedChanged);
         }
         self.speed = speed;
         Ok(())
@@ -216,10 +275,13 @@ impl Session {
         }
     }
 
-    /// One real-time tick: advances `speed` game ticks unless paused or not running.
-    /// Moves to the debrief when the mission ends.
+    /// One real-time tick: advances `speed` game ticks unless paused, not running,
+    /// or the instructor is talking. Moves to the debrief when the mission ends.
     pub fn tick(&mut self) -> Option<Update> {
-        if self.paused || self.phase != Phase::Running {
+        if self.paused
+            || self.phase != Phase::Running
+            || self.tutorial.as_ref().is_some_and(Tutorial::holds)
+        {
             return None;
         }
         let sim = self.sim.as_mut()?;
@@ -232,12 +294,21 @@ impl Session {
                 break;
             }
         }
-        let picture = sim.picture();
+        let time = sim.tick();
+        let picture = sim.picture().clone();
+        let entries = picture.radio_log()[before..].to_vec();
+        for entry in &entries {
+            self.observe(Event::Radio(entry));
+        }
+        if self.phase == Phase::Debrief {
+            self.observe(Event::Phase(Phase::Debrief));
+        }
         Some(Update {
-            time: sim.tick(),
+            time,
             phase: self.phase,
-            picture: picture.clone(),
-            entries: picture.radio_log()[before..].to_vec(),
+            picture,
+            entries,
+            tutorial: self.tutorial_view(),
         })
     }
 }
@@ -264,16 +335,17 @@ mod tests {
     const M1_TEST: &str = include_str!("../../missions/m1_test.json");
 
     fn running(mission: &str) -> Session {
-        let mut s = Session::new(Mission::from_json(mission).unwrap(), 42);
+        let mut s = Session::new("test", Mission::from_json(mission).unwrap(), 42);
         let plan = s.view().plan;
         s.plan(Phase::Briefing, plan.clone()).unwrap();
-        s.start(plan).unwrap();
+        s.start(plan, 1).unwrap();
         s
     }
 
     fn nightlight() -> Session {
         Session::new(
-            Mission::from_json(super::super::DEFAULT_MISSION).unwrap(),
+            "nightlight",
+            Mission::from_json(super::super::NIGHTLIGHT).unwrap(),
             42,
         )
     }
@@ -331,9 +403,9 @@ mod tests {
     fn mission_starts_from_the_briefing_only() {
         let mut s = nightlight();
         let plan = s.view().plan;
-        assert!(s.start(plan.clone()).is_err());
+        assert!(s.start(plan.clone(), 1).is_err());
         s.plan(Phase::Briefing, plan.clone()).unwrap();
-        s.start(plan).unwrap();
+        s.start(plan, 1).unwrap();
         assert_eq!(s.view().phase, Phase::Running);
         assert_eq!(s.tick().map(|u| u.time), Some(Tick(1)));
     }
@@ -394,7 +466,7 @@ mod tests {
         let mut s = nightlight();
         let plan = s.view().plan;
         s.plan(Phase::Briefing, plan.clone()).unwrap();
-        s.start(plan).unwrap();
+        s.start(plan, 1).unwrap();
         s.set_speed(4).unwrap();
         // 40 minutes = 24,000 ticks = 6,000 updates at x4.
         for _ in 0..5999 {
@@ -418,18 +490,99 @@ mod tests {
 
     #[test]
     fn the_seed_sets_up_the_night_and_the_briefing_shows_only_that() {
-        let base = Mission::from_json(super::super::DEFAULT_MISSION).unwrap();
+        let base = Mission::from_json(super::super::NIGHTLIGHT).unwrap();
         let mut nights = std::collections::BTreeSet::new();
         for seed in 0..12 {
-            let s = Session::new(base.clone(), seed);
+            let s = Session::new("nightlight", base.clone(), seed);
             let tip = s.view().briefing.objective_tips[0].building.clone();
             assert_eq!(tip, s.mission.intel_objective_tip().unwrap());
             nights.insert(s.mission.variant.clone().unwrap());
             // Same seed, same night; restart keeps the mission file with all variants.
-            let mut again = Session::new(base.clone(), seed);
+            let mut again = Session::new("nightlight", base.clone(), seed);
             again.restart(seed);
             assert_eq!(again.mission, s.mission);
         }
         assert_eq!(nights.len(), 3);
+    }
+
+    fn training(seed: u64) -> Session {
+        Session::new(
+            "training",
+            Mission::from_json(include_str!("../../missions/training.json")).unwrap(),
+            seed,
+        )
+    }
+
+    #[test]
+    fn training_always_plays_its_fixed_night() {
+        assert_eq!(training(1).seed(), 7);
+        assert_eq!(training(99).seed(), 7);
+        let mut s = training(1);
+        s.restart(12345);
+        assert_eq!(s.seed(), 7, "also when played again");
+        assert!(s.is_training());
+        assert!(!nightlight().is_training());
+        assert!(nightlight().view().tutorial.is_none());
+    }
+
+    #[test]
+    fn the_instructor_follows_the_phases_and_holds_time_while_talking() {
+        let mut s = training(0);
+        let step = |s: &Session| s.view().tutorial.unwrap().step.unwrap().text;
+        assert_eq!(step(&s), "welcome");
+        s.tutorial_continue();
+        assert_eq!(step(&s), "order");
+        // Moving on faster than the instructor talks skips ahead.
+        let plan = s.view().plan;
+        s.plan(Phase::Recon, plan.clone()).unwrap();
+        assert_eq!(step(&s), "recon");
+        s.plan(Phase::Planning, plan.clone()).unwrap();
+        s.plan(Phase::Briefing, plan.clone()).unwrap();
+        s.start(plan, 4).unwrap();
+        assert_eq!(s.view().speed, 4, "the player's default speed");
+        assert_eq!(step(&s), "clock");
+        assert!(s.view().tutorial.unwrap().holds);
+        assert!(s.tick().is_none(), "time stands still while Range talks");
+        assert_eq!(s.view().time, Tick(0));
+        s.tutorial_continue();
+        assert_eq!(step(&s), "pause");
+        let update = s.tick().expect("runs while the player has to act");
+        assert_eq!(update.tutorial.unwrap().step.unwrap().text, "pause");
+        s.set_paused(true);
+        assert_eq!(step(&s), "speed");
+        s.set_speed(4).unwrap();
+        assert_eq!(step(&s), "speed", "same speed is no change");
+        s.set_speed(2).unwrap();
+        assert_eq!(step(&s), "units");
+    }
+
+    #[test]
+    fn skipping_the_training_lets_the_mission_run_freely() {
+        let mut s = training(0);
+        let plan = s.view().plan;
+        s.plan(Phase::Briefing, plan.clone()).unwrap();
+        s.start(plan, 1).unwrap();
+        assert!(s.tick().is_none());
+        s.tutorial_skip();
+        assert!(s.view().tutorial.unwrap().step.is_none());
+        assert_eq!(s.tick().map(|u| u.time), Some(Tick(1)));
+    }
+
+    #[test]
+    fn the_verdict_is_known_only_after_the_end() {
+        let mut s = nightlight();
+        let plan = s.view().plan;
+        s.plan(Phase::Briefing, plan.clone()).unwrap();
+        s.start(plan, 4).unwrap();
+        while s.view().phase == Phase::Running {
+            assert_eq!(s.verdict(), None);
+            s.tick();
+        }
+        assert_eq!(
+            s.verdict(),
+            Some(sim::Verdict::Inquiry),
+            "nobody moved: dawn"
+        );
+        assert_eq!(s.view().debrief.unwrap().verdict, sim::Verdict::Inquiry);
     }
 }

@@ -1,16 +1,15 @@
 # STATUS.md
 
-Stand: 2026-12-05, Meilenstein **M5 fertig**, Handtest bestanden. M1 `956635a`, M2 `b890533`, M3 `a75fba8`, M4 `584fb1c`.
+Stand: 2026-12-05, Meilenstein **M6 gebaut**, Handtest steht aus. M1 `956635a`, M2 `b890533`, M3 `a75fba8`, M4 `584fb1c`, M5 `844d5cd`.
 
-- Ablauf wie M4: Auftrag → Aufklärung → Planung → Briefing → Einsatz → Nachbesprechung. Standardmission `missions/nachtlicht.json`.
-- Seed pro Lauf (Systemzeit), `FOG_SEED` gilt nur für den ersten Lauf. „Same night again“ = gleicher Seed, „New night“ = neuer Seed.
-- 3 Nachtvarianten (`variants` in der Mission, Wahl per Seed, RNG-Strom 10): barn, workshop, silo. Je Variante andere Lage der Geisel, Wachen und andere falsche Tipps.
-- Funkkanal (`radio.rs`): ein Kanal, Schlange (Notmeldungen zuerst, dann Befehle, dann Routine), Sendezeit pro Meldung, Rückruf noch nicht gesendeter Befehle. Quittung, nach 20 s „no answer“, „Send again“.
-- Störungen: Chance aus Grundwert + Entfernung zur Zentrale + Stress. Verstümmelt = Lücken (▒▒▒), nie falsche Werte; verstümmelter Befehl → „say again“. Funkloch Hollow (Drohne verliert dort den Datenlink).
-- Versteckter Stress (0–100): neue Kontakte, Gegnernähe, Alarm, Abgeschnittenheit, wieder entdeckt. Ton der Meldungen ruhig/angespannt/erschüttert, ungenauere Meldungen, erschütterter Trupp geht in Deckung. Erfahrung (veteran/regular/green) im Auftrag sichtbar.
-- Vertrauen: Widerruf binnen 60 s kostet Vertrauen, darunter fragt der Trupp nach („confirm order“). Nur mit Stressmodell.
-- Alarm: nächster Gegner sucht 3 min um den Alarmort, Entdeckung +50 %. Neue Aktion „Report“ → Lagemeldung.
-- Nachbesprechung: Replay (Schnappschuss alle 30 s, Regel 1: erst nach Missionsende), x1/x4/x16, Marker, Stresskurve, entschlüsselte Funksprüche („was: …“), Nachtvariante + Seed.
-- Ton per Web Audio (Rauschen, Piep, Knacken), Taste M schaltet stumm.
-- Tests: 141 (sim 121 Unit + 6 Determinismus + 4 Nightlight + 1 Balance; Brücke 9). Balance-Bot (spielt nur nach Lagebild) gewinnt 29/50 Seeds, alle Varianten, verschiedene Verläufe. Clippy, Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
-- Nächster Schritt: M6. Max nach dem Handtest: noch nicht spielwürdig, es fehlen Hauptmenü, Tutorial und Story.
+- Spiel heißt jetzt „Fog of Command“. Start im Hauptmenü: Training, Operations, The story so far, Settings, Controls, Quit. Radar-Hintergrund, Tastatur (↑↓, Enter, M).
+- Erster Start: Intro (Lantern Ops Log, 4 Karten, Schreibmaschine, überspringbar). Danach jederzeit über „The story so far“.
+- Missionen sind in `src-tauri/src/lib.rs` (`MISSIONS`) registriert: `training` („Dry Run“) und `nightlight`. `FOG_MISSION` hängt eine eigene Mission an.
+- Training: eigene Mission mit festem Seed 7, ohne Zeitlimit, nicht verlierbar. 30 Tutorial-Schritte als Missionsdaten (`tutorial` in JSON, `crates/sim/src/tutorial.rs`). Auslöser nur aus dem, was der Spieler weiß (Phase, Pause, Tempo, Funkprotokoll). Bei Erklärschritten steht die Zeit. Überspringbar.
+- Story: Task Unit Lantern, Valdora, Dossier in Auftrag und Einsatzliste, Truppführer (Brandt, Lindqvist) mit Charakterzeile, Epilog und Konsequenzen in der Nachbesprechung.
+- Urteil in der Nachbesprechung: Commendation / Satisfactory / Under review / Inquiry (`Verdict` in `debrief.rs`).
+- Speicherstand `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`): Einstellungen (Ton, Lautstärke, Hinweise, Starttempo, Vollbild) und Fortschritt (Intro gesehen, Versuche, bestes Urteil). Kaputte Datei → Standardwerte.
+- Im Einsatz: Esc = Pausenmenü (Weiter, Steuerung, Einstellungen, ABORT, Neustart, Hauptmenü), F1/? = Hilfe, Hinweiszeile pro Phase (abschaltbar).
+- Fix: erneutes Sichern mit der Geisel an der Hand meldet jetzt „gesichert“ statt „nicht gefunden“.
+- Tests: 164 (sim 132 Unit + 6 Determinismus + 4 Nightlight + 3 Training + 1 Balance; Brücke 18). Clippy, Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
+- Nächster Schritt: Handtest durch Max, dann committen.

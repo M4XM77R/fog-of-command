@@ -109,7 +109,7 @@
 
 <div class="screen">
   <header><PhaseBar next="briefing" /></header>
-  <aside>
+  <aside data-tutorial="sidebar">
     <h2>{t("plan.squads")}</h2>
     <div class="tabs">
       {#each squads as s, i (s.callsign)}
@@ -179,7 +179,7 @@
       <p class="hint">{t("plan.click_hint")}</p>
     {/if}
   </aside>
-  <main>
+  <main data-tutorial="map">
     <MapView
       {briefing}
       {plan}

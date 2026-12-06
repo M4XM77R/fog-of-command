@@ -3,7 +3,7 @@
   import MapView from "../components/MapView.svelte";
   import { game } from "../game.svelte";
   import { clock } from "../format";
-  import { has, t } from "../i18n";
+  import { has, t, tm } from "../i18n";
   import { reliabilityText } from "../intel";
   import type { Briefing } from "../types";
   import PhaseBar from "./PhaseBar.svelte";
@@ -15,6 +15,11 @@
     const key = `mission.${briefing.text_key}.${part}`;
     return briefing.text_key && has(key) ? t(key) : null;
   }
+  /** Story texts (M6): `story.<key>.<part>`. */
+  function story(part: string): string | null {
+    const key = `story.${briefing.text_key}.${part}`;
+    return briefing.text_key && has(key) ? t(key) : null;
+  }
   const rules = $derived(
     [1, 2, 3, 4, 5].map((n) => text(`roe${n}`)).filter((r): r is string => r !== null),
   );
@@ -22,8 +27,11 @@
 
 <div class="screen">
   <header><PhaseBar next="recon" /></header>
-  <aside>
+  <aside data-tutorial="sidebar">
     <h1>{text("title") ?? briefing.mission}</h1>
+    {#if story("dossier")}
+      <p class="dossier">{story("dossier")}</p>
+    {/if}
     <p>{text("summary") ?? t("mission.generic.summary")}</p>
     {#if text("objective")}
       <h2>{t("mission.objective")}</h2>
@@ -42,6 +50,9 @@
           <span class="own">{u.callsign}</span> · {t(`kind.${u.kind}`)}{u.experience
             ? ` · ${t(`experience.${u.experience}`)}`
             : ""}
+          {#if text(`leader.${u.callsign}`)}
+            <br /><span class="leader">{text(`leader.${u.callsign}`)}</span>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -57,13 +68,13 @@
       <h2>{t("mission.intel")}</h2>
       {#each briefing.objective_tips as tip (tip.id)}
         <p class="tip mono">
-          {t("mission.tip", { id: tip.id, building: tip.building })}
+          {tm("mission.tip", { id: tip.id, building: tip.building })}
           ({reliabilityText(tip.reliability)}, {t("report.seen_at", { time: clock(tip.observed) })})
         </p>
       {/each}
     {/if}
   </aside>
-  <main><MapView {briefing} postSites={game.menu?.post_sites ?? []} /></main>
+  <main data-tutorial="map"><MapView {briefing} postSites={game.menu?.post_sites ?? []} /></main>
 </div>
 
 <style>
@@ -113,6 +124,16 @@
   .own {
     color: var(--own);
     font-weight: 600;
+  }
+  .dossier {
+    padding-left: 10px;
+    border-left: 2px solid var(--line);
+    color: var(--text-dim);
+    white-space: pre-line;
+  }
+  .leader {
+    color: var(--text-dim);
+    font-size: 12px;
   }
   .tip {
     color: var(--unknown);

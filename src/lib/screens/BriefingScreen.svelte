@@ -32,7 +32,7 @@
   <header>
     <PhaseBar back="planning" nextLabel={t("nav.start")} onnext={() => game.start()} />
   </header>
-  <aside>
+  <aside data-tutorial="sidebar">
     <p class="mono dim">{t("brief.recon", { list: recon })}</p>
     {#each squads as s, i (s.callsign)}
       {@const sp = plan.squads[i]}
@@ -73,7 +73,7 @@
       </section>
     {/each}
   </aside>
-  <main><MapView {briefing} {plan} extent={menu.post_sites.map((s) => s.pos)} /></main>
+  <main data-tutorial="map"><MapView {briefing} {plan} extent={menu.post_sites.map((s) => s.pos)} /></main>
 </div>
 
 <style>
