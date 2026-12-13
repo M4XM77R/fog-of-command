@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CampaignView,
+  Cell,
+  Difficulty,
   Command,
   Facility,
   UnitClass,
@@ -72,7 +74,8 @@ export const onUpdate = (handler: (update: Update) => void): Promise<UnlistenFn>
 export const getCampaign = (): Promise<CampaignView | null> => invoke<CampaignView | null>("get_campaign");
 
 /** A new campaign in a new region; replaces a running one. */
-export const newCampaign = (): Promise<CampaignView> => invoke<CampaignView>("new_campaign");
+export const newCampaign = (difficulty: Difficulty): Promise<CampaignView> =>
+  invoke<CampaignView>("new_campaign", { difficulty });
 
 /** Rejects with `{ type: "campaign", error: CampaignError }`. */
 export const buildFacility = (facility: Facility): Promise<CampaignView> =>
@@ -81,6 +84,20 @@ export const buildFacility = (facility: Facility): Promise<CampaignView> =>
 export const recruitUnit = (unitClass: UnitClass): Promise<CampaignView> =>
   invoke<CampaignView>("recruit_unit", { class: unitClass });
 
-/** Generates the operation and opens it at its briefing. */
-export const launchOperation = (outpost: number, units: string[]): Promise<View> =>
-  invoke<View>("launch_operation", { outpost, units });
+export const formGroup = (units: string[]): Promise<CampaignView> => invoke<CampaignView>("form_group", { units });
+
+export const disbandGroup = (group: number): Promise<CampaignView> =>
+  invoke<CampaignView>("disband_group", { group });
+
+export const moveGroup = (group: number, to: Cell): Promise<CampaignView> =>
+  invoke<CampaignView>("move_group", { group, to });
+
+/** An auto-resolved attack; the result is in the log. */
+export const attack = (group: number, target: Cell): Promise<CampaignView> =>
+  invoke<CampaignView>("attack", { group, target });
+
+export const endDay = (): Promise<CampaignView> => invoke<CampaignView>("end_day");
+
+/** A group's operation against the outpost next to it, opened at its briefing. */
+export const launchOperation = (group: number, outpost: number): Promise<View> =>
+  invoke<View>("launch_operation", { group, outpost });

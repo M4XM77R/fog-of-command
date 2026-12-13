@@ -543,6 +543,9 @@ export type OutpostKind = "camp" | "depot" | "radar_site" | "harbour" | "airfiel
 export type ObjectiveKind = "rescue" | "seize" | "capture";
 export type OutpostStatus = "hostile" | "locked" | "captured";
 export type OperationResult = "success" | "aborted" | "failed";
+export type Side = "player" | "enemy" | "neutral";
+export type Difficulty = "easy" | "normal" | "hard";
+export type BattleKind = "assault" | "raid" | "ambush";
 
 export interface Cell {
   x: number;
@@ -610,7 +613,43 @@ export type LogEntry =
       captured: boolean;
       reinforced: boolean;
     }
-  | { type: "won"; day: number };
+  | { type: "won"; day: number }
+  | { type: "battle"; day: number; group: number; kind: BattleKind; place: string | null; won: boolean }
+  | { type: "base_attacked"; day: number; held: boolean; hp: number }
+  | { type: "retaken"; day: number; outpost: string }
+  | { type: "held"; day: number; outpost: string }
+  | { type: "dawn"; day: number; income: number }
+  | { type: "lost"; day: number };
+
+/** Something a group can attack from where it stands. */
+export interface TargetView {
+  cell: Cell;
+  /** Set for an outpost: it can also be played as an operation. */
+  outpost: number | null;
+  chance_low: number;
+  chance_high: number;
+}
+
+export interface GroupView {
+  id: number;
+  units: RosterUnit[];
+  cell: Cell;
+  power: number;
+  moves: number;
+  sortie_cost: number;
+  moved: boolean;
+  fought: boolean;
+  at_base: boolean;
+  /** Where it can march today. */
+  reach: Cell[];
+  targets: TargetView[];
+}
+
+/** A raider band someone can see; its strength only with a radar. */
+export interface RaiderView {
+  cell: Cell;
+  strength: number | null;
+}
 
 export interface CampaignView {
   seed: number;
@@ -631,6 +670,19 @@ export interface CampaignView {
   captured: number;
   stronghold_after: number;
   won: boolean;
+  lost: boolean;
+  difficulty: Difficulty;
+  /** What the next dawn brings in. */
+  income: number;
+  base_hp: number;
+  base_hp_max: number;
+  /** Who holds each cell, row by row. */
+  owner: Side[];
+  max_groups: number;
+  groups: GroupView[];
+  /** Callsigns in no group. */
+  idle: string[];
+  raiders: RaiderView[];
 }
 
 export type CampaignError =
@@ -643,4 +695,12 @@ export type CampaignError =
   | { type: "no_units" }
   | { type: "too_many_units"; slots: number }
   | { type: "unknown_unit"; callsign: string }
-  | { type: "needs_coast"; callsign: string };
+  | { type: "needs_coast"; callsign: string }
+  | { type: "unknown_group" }
+  | { type: "too_many_groups"; max: number }
+  | { type: "not_at_base" }
+  | { type: "already_moved" }
+  | { type: "already_fought" }
+  | { type: "unreachable" }
+  | { type: "no_target" }
+  | { type: "over" };

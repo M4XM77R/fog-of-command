@@ -1,12 +1,13 @@
 //! Settings and progress (M6), kept in one JSON file in the app's data folder.
 //! No save games for missions: a mission always starts from the briefing.
-//! The campaign (M8) is kept between operations.
+//! The campaign (M8) is kept between operations. A campaign saved by an
+//! older version is dropped (it starts over), the settings stay.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use sim::{Campaign, Verdict};
+use serde::{Deserialize, Deserializer, Serialize};
+use sim::{CAMPAIGN_VERSION, Campaign, Verdict};
 
 /// File name inside the app data folder.
 pub const FILE: &str = "save.json";
@@ -90,7 +91,17 @@ pub struct SaveFile {
     pub settings: Settings,
     pub progress: Progress,
     /// The running campaign (M8), if one was started.
+    #[serde(deserialize_with = "current_campaign")]
     pub campaign: Option<Campaign>,
+}
+
+/// Reads the saved campaign, or nothing if it is from an older version or
+/// broken: then only the campaign starts over, not the whole save file.
+fn current_campaign<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Campaign>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<Campaign>(value)
+        .ok()
+        .filter(|c| c.version == CAMPAIGN_VERSION))
 }
 
 /// The save file and where it lives. `path` is `None` when there is no data
@@ -171,6 +182,21 @@ mod tests {
         assert!(data.settings.sound, "missing field takes its default");
         assert!(data.progress.intro_seen);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_campaign_starts_over_but_the_settings_stay() {
+        let json = r#"{"settings":{"sound":false},"campaign":{"seed":1,"day":3}}"#;
+        let data: SaveFile = serde_json::from_str(json).unwrap();
+        assert!(data.campaign.is_none());
+        assert!(!data.settings.sound);
+        let current = SaveFile {
+            campaign: Some(Campaign::new(4)),
+            ..SaveFile::default()
+        };
+        let back: SaveFile =
+            serde_json::from_str(&serde_json::to_string(&current).unwrap()).unwrap();
+        assert_eq!(back, current);
     }
 
     #[test]

@@ -5,6 +5,7 @@
   import { t, type TextKey } from "../i18n";
   import { ambience, blip, wake } from "../sound";
   import { quit } from "../api";
+  import { updates } from "../update.svelte";
   import Backdrop from "./Backdrop.svelte";
 
   type Item = { key: TextKey; hint?: TextKey; act: () => void };
@@ -18,7 +19,7 @@
     {
       key: "menu.campaign",
       hint: game.campaign ? undefined : "menu.campaign_hint",
-      act: () => void (game.campaign ? game.openBase() : game.newCampaign()),
+      act: () => void game.openBase(),
     },
     { key: "menu.operations", act: () => game.show("operations") },
     { key: "menu.intro", act: () => game.show("intro") },
@@ -61,6 +62,7 @@
     );
   }
   onMount(schedule);
+  onMount(() => void updates.check());
   onDestroy(() => clearTimeout(timer));
 </script>
 
@@ -90,10 +92,35 @@
       {/each}
     </ul>
   </div>
+  {#if updates.available}
+    <div class="update mono">
+      <span>{t("update.available", { version: updates.available.version })}</span>
+      <button disabled={updates.installing} onclick={() => void updates.install()}>
+        {updates.installing ? t("update.installing") : t("update.install")}
+      </button>
+      {#if updates.failed}<span class="failed">{t("update.failed")}</span>{/if}
+    </div>
+  {/if}
   <p class="foot mono">{t("menu.foot")}</p>
 </div>
 
 <style>
+  .update {
+    position: absolute;
+    right: 24px;
+    top: 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--unknown);
+    background: var(--surface);
+    color: var(--unknown);
+    font-size: 13px;
+  }
+  .update .failed {
+    color: var(--enemy);
+  }
   .title {
     position: relative;
     height: 100%;

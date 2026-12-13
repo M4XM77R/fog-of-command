@@ -111,6 +111,27 @@ impl UnitClass {
         }
     }
 
+    /// Fighting power in an auto-resolved battle on the front map (M9).
+    pub fn power(self) -> u32 {
+        match self {
+            UnitClass::Rifle => 4,
+            UnitClass::Recon => 3,
+            UnitClass::ArmouredCar => 6,
+            UnitClass::Tank => 10,
+            UnitClass::AirAssault => 6,
+            UnitClass::Boat => 4,
+        }
+    }
+
+    /// Cells per day on the front map. A group moves at its slowest unit's pace.
+    pub fn moves(self) -> u32 {
+        match self {
+            UnitClass::Rifle | UnitClass::Boat | UnitClass::Tank => 2,
+            UnitClass::Recon | UnitClass::ArmouredCar => 3,
+            UnitClass::AirAssault => 4,
+        }
+    }
+
     /// The facility and level that unlock it.
     pub fn requires(self) -> (Facility, u8) {
         match self {

@@ -1,16 +1,15 @@
 # STATUS.md
 
-Stand: 2026-12-13, Meilenstein **M8 gebaut** (Kampagne mit Basisbau), Handtest steht aus. Nichts committet: M7 (Takedown) und M8 liegen zusammen uncommittet im Arbeitsbaum. Letzter Commit: M6 `77e17d6`.
+Stand: 2026-12-13, Meilenstein **M9 gebaut** (Front und Gegenangriffe), Version 0.9.0. Handtest durch Max steht aus.
 
-- Hauptmenü → **Campaign**: erster Klick startet eine neue Kampagne (Seed aus der Uhr, `FOG_SEED=7` legt ihn fest), danach geht es zur Basis.
-- Basis-Screen: links Gebäude und Rekrutierung, Mitte Regionskarte (SVG, Außenposten anklickbar), rechts Akte des Postens, Truppauswahl, „Plan operation ▸“, Logbuch.
-- Sim: `catalog.rs` (6 Einheitenklassen, 8 Gebäude, Preise), `region.rs` (Gelände-Rauschen nur mit Ganzzahlen, Basis, 7 Posten), `operation.rs` (erzeugt eine komplette `Mission` mit 3 Varianten), `campaign.rs` (Stand, Kauf, Einsatz vorbereiten/beginnen/abrechnen, `CampaignView` ohne wahre Stärke).
-- Neue Missionsfelder: `text_params` (Platzhalter in Missionstexten), pro Trupp `class`, `signature_pct` (Lautstärke), `subdue_bonus_pct`.
-- Brücke: `get_campaign`, `new_campaign`, `build_facility`, `recruit_unit`, `launch_operation`. Spritkosten beim Start der Mission, Abrechnung genau einmal im Debrief. Kein Neustart bei Einsätzen. Kampagne steht in `save.json`.
-- Terminal: `cargo run -p sim --example campaign -- 42` zeigt die Region als ASCII.
-- Tests: sim 168 Unit + operations 3 (Bot gewinnt 11 von 12 schwachen Posten) + Brücke 19. Clippy, Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
-- Handtest-Fix Subdue: Der Trupp rückt beim Heranpirschen jetzt an die Gruppe heran (bisher stand er still, Streifen liefen aus der Reichweite: „Nothing there“). Außer Reichweite gibt es die eigene Meldung `TooFar`. Beim Subdue-Befehl zeigt die Karte einen Reichweitenring um den Trupp und die geschätzte Entfernung zum Kontakt. Damit ist auch der Trainingstest bei Seed 5 grün.
-- Vollbild ist jetzt Standard (tauri.conf und Einstellungen).
-- Plan für M9 bis M14 (Feldzug mit Front, Gefechte, Nachschub, Veteranen, Luft/See, Wetter, Basisbau): https://claude.ai/artifact/3sFn2ktTSuC3Ua55KUgo1U, wartet auf Max.
-- Launcher: `scripts/install-launcher.sh` baut die Release-Version und legt „Fog of Command“ ins Startmenü (`--remove` entfernt es).
-- Nächster Schritt: Handtest durch Max, dann M7 und M8 committen.
+- Kampagne = Feldzug in Tagen: Start mit Schwierigkeitswahl (leicht/normal/schwer). Alte Kampagnen aus M8 werden verworfen, Einstellungen bleiben.
+- Frontkarte: Gebiet je Feld (uns/Miliz/niemand), gelbe Frontlinie, Kampfgruppen (Nummernkästchen), sichtbare Räuber (✕). Gruppe anklicken: blau gestrichelt = Marschziele, rot = Angriffsziele mit Siegchance.
+- Angriff: „Auto-resolve“ (sofort, 60 % Belohnung) oder „Command ▸“ (generierter Einsatz wie in M8, volle Belohnung je Urteil). „End day ▸“ lässt die Miliz ziehen, zahlt das Tagesgeld.
+- Sim: `front.rs` (Gebiet, Gruppen, Marsch per Breitensuche, Gefechte, Räuber-KI, Basisverteidigung, Sicht), `campaign.rs` (Version, Schwierigkeit, Gruppen-Einsätze). Region: nur die größte Landmasse bleibt.
+- Brücke: `form_group`, `disband_group`, `move_group`, `attack`, `end_day`, `launch_operation(group, outpost)`, `new_campaign(difficulty)`.
+- Balance-Bot: `cargo test -p sim --lib front_balance -- --ignored --nocapture` (ein simpler Bot gewinnt normal 7/30 in 120 Tagen, verliert 0/30).
+- Updates: `tauri-plugin-updater` + `tauri-plugin-process` (neu). Beim Start Prüfung gegen GitHub-Releases, Banner „Update and restart“. Release-Workflow baut bei Tag `v*` ein signiertes AppImage. Signierschlüssel liegt nur in `~/.tauri/` und als GitHub-Secret.
+- Launcher: `scripts/install-launcher.sh` installiert jetzt ein AppImage (`--release` lädt das neueste Release statt zu bauen).
+- Repo: https://github.com/M4XM77R/fog-of-command (öffentlich), CI für Tests, Clippy, Format, `npm run check`.
+- Tests: sim 184 Unit + Integrationstests, Brücke 20. Clippy, Format, `npm run check` sauber.
+- Nächster Schritt: Handtest, dann M10 (Gefechte selbst führen).

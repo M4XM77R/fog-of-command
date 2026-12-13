@@ -100,7 +100,7 @@
         <IntroScreen />
       {:else if game.screen === "operations"}
         <OperationsScreen />
-      {:else if game.screen === "base" && game.campaign}
+      {:else if game.screen === "base"}
         <BaseScreen campaign={game.campaign} />
       {:else if game.screen === "settings"}
         <SettingsScreen />

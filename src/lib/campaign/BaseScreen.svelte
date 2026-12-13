@@ -1,50 +1,114 @@
 <script lang="ts">
-  // The campaign's base (M8): facilities and units on the left, the region in the
-  // middle, the picked outpost with the deployment on the right. No rules here:
-  // prices, unlocks and checks all come from the backend.
+  // The campaign (M8, front map since M9): facilities and units on the left, the
+  // front map in the middle, battle groups and the picked outpost on the right.
+  // No rules here: prices, reach, odds and checks all come from the backend.
   import { game } from "../game.svelte";
   import { t } from "../i18n";
   import { blip, wake } from "../sound";
-  import type { CampaignError, CampaignView, LogEntry, OutpostView, RecruitView } from "../types";
+  import type {
+    CampaignError,
+    CampaignView,
+    Cell,
+    Difficulty,
+    LogEntry,
+    OutpostView,
+    RecruitView,
+    TargetView,
+  } from "../types";
   import RegionMap from "./RegionMap.svelte";
 
-  let { campaign }: { campaign: CampaignView } = $props();
+  let { campaign }: { campaign: CampaignView | null } = $props();
 
-  let selectedId = $state<number | null>(null);
-  /** Callsigns picked for the next operation. */
+  const DIFFICULTIES: Difficulty[] = ["easy", "normal", "hard"];
+
+  let groupId = $state<number | null>(null);
+  let outpostId = $state<number | null>(null);
+  /** Idle callsigns picked for a new group. */
   let picked = $state<string[]>([]);
   let confirmNew = $state(false);
 
-  const outpost = $derived(campaign.outposts.find((o) => o.id === selectedId) ?? null);
-  const sortie = $derived(
-    picked
-      .map((c) => campaign.roster.find((u) => u.callsign === c))
-      .reduce((sum, u) => sum + (u ? (campaign.recruits.find((r) => r.class === u.class)?.sortie_cost ?? 0) : 0), 0),
-  );
+  const group = $derived(campaign?.groups.find((g) => g.id === groupId) ?? null);
+  const outpost = $derived(campaign?.outposts.find((o) => o.id === outpostId) ?? null);
+  const atBase = $derived(campaign?.groups.filter((g) => g.at_base).length ?? 0);
 
-  // Start with the first two units picked and the nearest open outpost selected.
+  // Forget picks that no longer exist (a unit joined a group, a group was disbanded).
   $effect.pre(() => {
-    if (selectedId === null) {
-      selectedId = campaign.outposts.find((o) => o.status === "hostile")?.id ?? null;
-    }
-    if (picked.length === 0 && campaign.roster.length > 0) {
-      picked = campaign.roster.slice(0, campaign.slots).map((u) => u.callsign);
-    }
+    if (!campaign) return;
+    const idle = campaign.idle;
+    if (picked.some((c) => !idle.includes(c))) picked = picked.filter((c) => idle.includes(c));
+    if (groupId !== null && !campaign.groups.some((g) => g.id === groupId)) groupId = null;
   });
 
-  function select(id: number) {
+  function same(a: Cell, b: Cell): boolean {
+    return a.x === b.x && a.y === b.y;
+  }
+
+  function selectGroup(id: number) {
     wake();
     blip();
-    selectedId = id;
+    groupId = groupId === id ? null : id;
+  }
+
+  function selectOutpost(id: number) {
+    wake();
+    blip();
+    outpostId = id;
+    // An outpost the picked group can attack: keep the group, show both.
+  }
+
+  async function march(cell: Cell) {
+    if (!group) return;
+    wake();
+    if (await game.moveGroup(group.id, cell)) blip();
+  }
+
+  function pickTarget(cell: Cell) {
+    const o = campaign?.outposts.find((x) => same(x.cell, cell));
+    if (o) outpostId = o.id;
+    blip();
+  }
+
+  async function auto(target: TargetView) {
+    if (!group) return;
+    wake();
+    if (await game.attack(group.id, target.cell)) blip();
+  }
+
+  function command(target: TargetView) {
+    if (!group || target.outpost === null) return;
+    wake();
+    blip();
+    void game.launch(group.id, target.outpost);
   }
 
   function toggle(callsign: string) {
+    if (!campaign) return;
     blip();
     picked = picked.includes(callsign)
       ? picked.filter((c) => c !== callsign)
       : picked.length < campaign.slots
         ? [...picked, callsign]
         : picked;
+  }
+
+  async function form() {
+    wake();
+    if (await game.formGroup([...picked])) {
+      blip();
+      picked = [];
+      groupId = game.campaign?.groups.at(-1)?.id ?? null;
+    }
+  }
+
+  async function disband() {
+    if (!group) return;
+    wake();
+    if (await game.disbandGroup(group.id)) blip();
+  }
+
+  async function endDay() {
+    wake();
+    if (await game.endDay()) blip();
   }
 
   async function build(f: CampaignView["facilities"][number]["facility"]) {
@@ -57,18 +121,24 @@
     if (await game.recruit(r.class)) blip();
   }
 
-  function launch() {
-    if (!outpost) return;
+  async function start(difficulty: Difficulty) {
+    confirmNew = false;
+    groupId = null;
+    outpostId = null;
+    picked = [];
     wake();
-    blip();
-    void game.launch(outpost.id, [...picked]);
+    await game.newCampaign(difficulty);
   }
 
-  async function startOver() {
-    confirmNew = false;
-    selectedId = null;
-    picked = [];
-    await game.newCampaign();
+  function targetName(target: TargetView): string {
+    const o = campaign?.outposts.find((x) => x.id === target.outpost);
+    return o ? o.name : t("front.raiders");
+  }
+
+  function odds(target: TargetView): string {
+    return target.chance_low === target.chance_high
+      ? t("front.odds_exact", { n: target.chance_low })
+      : t("front.odds_range", { low: target.chance_low, high: target.chance_high });
   }
 
   function errorText(e: CampaignError): string {
@@ -81,6 +151,8 @@
         return t("campaign_error.locked", { needed: e.needed });
       case "too_many_units":
         return t("campaign_error.too_many_units", { slots: e.slots });
+      case "too_many_groups":
+        return t("campaign_error.too_many_groups", { max: e.max });
       case "unknown_unit":
       case "needs_coast":
         return t(`campaign_error.${e.type}`, { callsign: e.callsign });
@@ -106,6 +178,22 @@
         });
       case "won":
         return t("log.won", { day: e.day });
+      case "battle":
+        return t(`log.battle.${e.kind}.${e.won ? "won" : "lost"}`, {
+          day: e.day,
+          group: e.group,
+          place: e.place ?? "",
+        });
+      case "base_attacked":
+        return t(`log.base_attacked.${e.held ? "held" : "hit"}`, { day: e.day, hp: e.hp });
+      case "retaken":
+        return t("log.retaken", { day: e.day, outpost: e.outpost });
+      case "held":
+        return t("log.held", { day: e.day, outpost: e.outpost });
+      case "dawn":
+        return t("log.dawn", { day: e.day, income: e.income });
+      case "lost":
+        return t("log.lost", { day: e.day });
     }
   }
 
@@ -129,6 +217,7 @@
   function onkeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       if (confirmNew) confirmNew = false;
+      else if (groupId !== null) groupId = null;
       else game.show("title");
     }
   }
@@ -136,23 +225,48 @@
 
 <svelte:window {onkeydown} />
 
+{#if !campaign || confirmNew}
+  <div class="start">
+    <section>
+      <p class="kind mono">{t("menu.eyebrow")}</p>
+      <h1 class="name">{t("front.start_title")}</h1>
+      <p class="dim">{t("front.start_text")}</p>
+      {#if confirmNew}
+        <p class="error">{t("base.new_question")}</p>
+      {/if}
+      <ul class="choices">
+        {#each DIFFICULTIES as d (d)}
+          <li>
+            <button class="choice" onclick={() => start(d)}>
+              <strong>{t(`difficulty.${d}`)}</strong>
+              <span class="dim small">{t(`difficulty_desc.${d}`)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <button class="quiet" onclick={() => (confirmNew ? (confirmNew = false) : game.show("title"))}>
+        {confirmNew ? t("base.new_no") : t("nav.menu_back")}
+      </button>
+    </section>
+  </div>
+{:else}
 <div class="base">
   <header>
     <button onclick={() => game.show("title")}>{t("nav.menu_back")}</button>
     <h1 class="mono">{t("base.title")}</h1>
     <span class="region">{campaign.region}</span>
-    <span class="mono dim">{t("base.day", { n: campaign.day })}</span>
+    <span class="mono dim">{t("base.day", { n: campaign.day })} · {t(`difficulty.${campaign.difficulty}`)}</span>
     <span class="mono dim">{t("base.captured", { n: campaign.captured, total: campaign.outposts.length })}</span>
-    <span class="credits mono">{t("base.credits", { n: campaign.credits })}</span>
-    {#if confirmNew}
-      <span class="confirm">
-        {t("base.new_question")}
-        <button class="danger" onclick={startOver}>{t("base.new_yes")}</button>
-        <button onclick={() => (confirmNew = false)}>{t("base.new_no")}</button>
-      </span>
-    {:else}
-      <button class="quiet" onclick={() => (confirmNew = true)}>{t("base.new")}</button>
-    {/if}
+    <span class="mono hp" title={t("front.defences_hint")}>
+      {t("front.defences")}
+      {"◆".repeat(campaign.base_hp)}<span class="dim">{"◇".repeat(campaign.base_hp_max - campaign.base_hp)}</span>
+    </span>
+    <span class="credits mono">
+      {t("base.credits", { n: campaign.credits })}
+      <span class="dim small">{t("front.income", { n: campaign.income })}</span>
+    </span>
+    <button class="go small-go" disabled={campaign.won || campaign.lost} onclick={endDay}>{t("front.end_day")}</button>
+    <button class="quiet" onclick={() => (confirmNew = true)}>{t("base.new")}</button>
   </header>
 
   <aside class="left">
@@ -209,7 +323,15 @@
   </aside>
 
   <main>
-    <RegionMap {campaign} selected={selectedId} onselect={select} />
+    <RegionMap
+      {campaign}
+      {group}
+      outpost={outpostId}
+      onoutpost={selectOutpost}
+      ongroup={selectGroup}
+      onmove={march}
+      ontarget={pickTarget}
+    />
     <p class="legend mono small dim">{t("base.legend")}</p>
   </main>
 
@@ -222,13 +344,119 @@
         <p>{t("base.won", { region: campaign.region, days: campaign.day - 1 })}</p>
         <p class="dim small">{t("base.won_hint")}</p>
       </section>
+    {:else if campaign.lost}
+      <section class="lost">
+        <p>{t("front.lost", { region: campaign.region, days: campaign.day })}</p>
+        <p class="dim small">{t("base.won_hint")}</p>
+      </section>
     {/if}
+
+    {#if group}
+      <section class="panel">
+        <div class="row">
+          <h2>{t("front.group", { n: group.id })}</h2>
+          <button class="quiet small" onclick={() => (groupId = null)}>✕</button>
+        </div>
+        <ul class="plain">
+          {#each group.units as u (u.callsign)}
+            <li><span class="own">{u.callsign}</span> <span class="dim small">{t(`class.${u.class}`)}</span></li>
+          {/each}
+        </ul>
+        <p class="mono small dim">
+          {t("front.group_stats", { power: group.power, moves: group.moves, cost: group.sortie_cost })}
+        </p>
+        <p class="small">
+          {#if group.moved && group.fought}
+            {t("front.spent")}
+          {:else if group.moved}
+            {t("front.moved")}
+          {:else}
+            {t("front.march_hint")}
+          {/if}
+        </p>
+        {#each group.targets as target (`${target.cell.x},${target.cell.y}`)}
+          <div class="target" class:focus={target.outpost !== null && target.outpost === outpostId}>
+            <div class="row">
+              <strong class="enemy">{targetName(target)}</strong>
+              <span class="mono small">{odds(target)}</span>
+            </div>
+            <div class="actions">
+              <button
+                class="buy"
+                disabled={group.sortie_cost > campaign.credits}
+                title={t("front.auto_hint")}
+                onclick={() => auto(target)}
+              >
+                {t("front.auto", { cost: group.sortie_cost })}
+              </button>
+              {#if target.outpost !== null}
+                <button
+                  class="buy own-border"
+                  disabled={group.sortie_cost > campaign.credits}
+                  title={t("front.command_hint")}
+                  onclick={() => command(target)}
+                >
+                  {t("front.command")}
+                </button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+        {#if group.at_base}
+          <button class="quiet small" onclick={disband}>{t("front.disband")}</button>
+        {/if}
+      </section>
+    {/if}
+
+    <section>
+      <h2>{t("front.groups", { n: campaign.groups.length, max: campaign.max_groups })}</h2>
+      <ul class="plain">
+        {#each campaign.groups as g (g.id)}
+          <li>
+            <button class="unit" aria-pressed={g.id === groupId} onclick={() => selectGroup(g.id)}>
+              <span class="tick mono">{g.id}</span>
+              <span class="own">{g.units.map((u) => u.callsign).join(", ")}</span>
+              <span class="dim small">
+                {g.moved && g.fought ? t("front.state_spent") : g.moved ? t("front.state_moved") : t("front.state_ready")}
+              </span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      {#if campaign.idle.length > 0}
+        <p class="dim small">{t("front.form_hint", { slots: campaign.slots, n: atBase })}</p>
+        <ul class="plain">
+          {#each campaign.idle as callsign (callsign)}
+            {@const on = picked.includes(callsign)}
+            {@const unit = campaign.roster.find((u) => u.callsign === callsign)}
+            <li>
+              <button
+                class="unit"
+                aria-pressed={on}
+                disabled={!on && picked.length >= campaign.slots}
+                onclick={() => toggle(callsign)}
+              >
+                <span class="tick mono">{on ? "▣" : "□"}</span>
+                <span class="own">{callsign}</span>
+                <span class="dim small">{unit ? t(`class.${unit.class}`) : ""}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <button
+          class="buy"
+          disabled={picked.length === 0 || campaign.groups.length >= campaign.max_groups}
+          onclick={form}
+        >
+          {t("front.form")}
+        </button>
+      {/if}
+    </section>
 
     {#if outpost}
       <section>
         <p class="kind mono">{t(`outpost_kind.${outpost.kind}`)} · {t(`base.status.${outpost.status}`, { n: campaign.stronghold_after })}</p>
         <h2 class="name">{outpost.name}</h2>
-        <p>{t(`objective.${outpost.objective}`)}</p>
         <dl class="mono">
           <dt>{t("base.threat")}</dt>
           <dd>{threat(outpost)}</dd>
@@ -242,49 +470,19 @@
           {/if}
         </dl>
       </section>
-
-      {#if outpost.status === "hostile"}
-        <section>
-          <h2>{t("base.deploy", { n: picked.length, slots: campaign.slots })}</h2>
-          <p class="dim small">{t("base.deploy_hint", { slots: campaign.slots })}</p>
-          <ul class="roster">
-            {#each campaign.roster as u (u.callsign)}
-              {@const on = picked.includes(u.callsign)}
-              {@const blocked = u.class === "boat" && !outpost.coastal}
-              <li>
-                <button
-                  class="unit"
-                  aria-pressed={on}
-                  disabled={blocked || (!on && picked.length >= campaign.slots)}
-                  onclick={() => toggle(u.callsign)}
-                >
-                  <span class="tick mono">{on ? "▣" : "□"}</span>
-                  <span class="own">{u.callsign}</span>
-                  <span class="dim small">{t(`class.${u.class}`)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-          <p class="mono small dim">{t("base.launch_cost", { cost: sortie })}</p>
-          <button class="go" disabled={picked.length === 0 || sortie > campaign.credits} onclick={launch}>
-            {t("base.launch")}
-          </button>
-        </section>
-      {/if}
-    {:else}
-      <p class="dim">{t("base.pick")}</p>
     {/if}
 
     <section class="log">
       <h2>{t("base.log")}</h2>
       <ul>
-        {#each campaign.log.slice(0, 12) as e, i (i)}
-          <li class="small">{logText(e)}</li>
+        {#each campaign.log.slice(0, 16) as e, i (i)}
+          <li class="small" class:alert={e.type === "base_attacked" || e.type === "retaken" || e.type === "lost"}>{logText(e)}</li>
         {/each}
       </ul>
     </section>
   </aside>
 </div>
+{/if}
 
 <style>
   .base {
@@ -317,21 +515,14 @@
   }
   .credits {
     margin-left: auto;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
     color: var(--unknown);
     font-size: 16px;
   }
-  .confirm {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-  }
   .quiet {
     color: var(--text-dim);
-  }
-  .danger {
-    border-color: var(--enemy);
-    color: var(--enemy);
   }
   aside {
     background: var(--surface);
@@ -358,7 +549,6 @@
     margin: 0;
   }
   .list,
-  .roster,
   .log ul {
     list-style: none;
     margin: 0 0 16px;
@@ -464,6 +654,85 @@
     padding: 10px;
     border: 1px solid var(--civilian);
     color: var(--civilian);
+  }
+  .start {
+    display: grid;
+    place-items: center;
+    height: 100%;
+    background: var(--bg);
+  }
+  .start section {
+    max-width: 520px;
+  }
+  .choices {
+    list-style: none;
+    padding: 0;
+    margin: 18px 0;
+  }
+  .choice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    width: 100%;
+    margin-bottom: 8px;
+    padding: 12px 14px;
+    text-align: left;
+  }
+  .choice:hover,
+  .choice:focus-visible {
+    border-color: var(--own);
+  }
+  .hp {
+    color: var(--own);
+  }
+  .small-go {
+    width: auto;
+    margin: 0;
+    padding: 6px 14px;
+    font-size: 13px;
+  }
+  .plain {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+  }
+  .panel {
+    padding: 10px;
+    border: 1px solid var(--own);
+    border-radius: 3px;
+    background: var(--bg);
+  }
+  .panel h2 {
+    margin: 0;
+  }
+  .target {
+    margin: 8px 0;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-left: 2px solid var(--enemy);
+  }
+  .target.focus {
+    border-color: var(--unknown);
+  }
+  .actions {
+    display: flex;
+    gap: 6px;
+  }
+  .own-border {
+    border-color: var(--own);
+    color: var(--own);
+  }
+  .enemy {
+    color: var(--enemy);
+  }
+  .lost {
+    padding: 10px;
+    border: 1px solid var(--enemy);
+    color: var(--enemy);
+  }
+  .log li.alert {
+    color: var(--enemy);
   }
   .log li {
     margin-bottom: 6px;

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sim::{
-    Campaign, CampaignError, CampaignView, Command, Facility, Mission, Operation, Plan,
-    ReplayFrame, Tick, UnitClass,
+    Campaign, CampaignError, CampaignView, Cell, Command, Difficulty, Facility, Mission, Operation,
+    Plan, ReplayFrame, Tick, UnitClass,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -301,14 +301,27 @@ fn get_campaign(state: State<'_, Shared>) -> Option<CampaignView> {
 
 /// Starts a new campaign in a new region. A running one is replaced.
 #[tauri::command]
-fn new_campaign(state: State<'_, Shared>) -> CampaignView {
+fn new_campaign(difficulty: Difficulty, state: State<'_, Shared>) -> CampaignView {
     let mut app = lock(&state);
     let seed = app.first_seed.take().unwrap_or_else(fresh_seed);
-    let campaign = Campaign::new(seed);
+    let campaign = Campaign::start(seed, difficulty);
     let view = campaign.view();
     app.store.data.campaign = Some(campaign);
     app.save();
     view
+}
+
+/// Runs one change on the campaign, saves it and returns the new view.
+fn with_campaign(
+    state: &State<'_, Shared>,
+    change: impl FnOnce(&mut Campaign) -> Result<(), CampaignError>,
+) -> Result<CampaignView, BridgeError> {
+    let mut app = lock(state);
+    let campaign = app.campaign()?;
+    change(campaign)?;
+    let view = campaign.view();
+    app.save();
+    Ok(view)
 }
 
 #[tauri::command]
@@ -316,34 +329,50 @@ fn build_facility(
     facility: Facility,
     state: State<'_, Shared>,
 ) -> Result<CampaignView, BridgeError> {
-    let mut app = lock(&state);
-    let campaign = app.campaign()?;
-    campaign.build(facility)?;
-    let view = campaign.view();
-    app.save();
-    Ok(view)
+    with_campaign(&state, |c| c.build(facility))
 }
 
 #[tauri::command]
 fn recruit_unit(class: UnitClass, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
-    let mut app = lock(&state);
-    let campaign = app.campaign()?;
-    campaign.recruit(class)?;
-    let view = campaign.view();
-    app.save();
-    Ok(view)
+    with_campaign(&state, |c| c.recruit(class).map(|_| ()))
 }
 
-/// Generates the operation against an outpost with these units and opens it
-/// at its briefing. Fuel is paid when the mission starts.
+#[tauri::command]
+fn form_group(units: Vec<String>, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    with_campaign(&state, |c| c.form_group(&units).map(|_| ()))
+}
+
+#[tauri::command]
+fn disband_group(group: u32, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    with_campaign(&state, |c| c.disband_group(group))
+}
+
+#[tauri::command]
+fn move_group(group: u32, to: Cell, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    with_campaign(&state, |c| c.move_group(group, to))
+}
+
+/// An auto-resolved attack. The result is in the view's log.
+#[tauri::command]
+fn attack(group: u32, target: Cell, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    with_campaign(&state, |c| c.attack(group, target).map(|_| ()))
+}
+
+#[tauri::command]
+fn end_day(state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    with_campaign(&state, Campaign::end_day)
+}
+
+/// Generates the operation of a group against the outpost next to it and
+/// opens it at its briefing. Fuel is paid when the mission starts.
 #[tauri::command]
 fn launch_operation(
+    group: u32,
     outpost: u32,
-    units: Vec<String>,
     state: State<'_, Shared>,
 ) -> Result<View, BridgeError> {
     let mut app = lock(&state);
-    let op = app.campaign()?.prepare(outpost, &units)?;
+    let op = app.campaign()?.prepare_group(group, outpost)?;
     let session = Session::new(OPERATION, op.mission.clone(), op.seed);
     let view = session.view();
     app.session = Some(session);
@@ -467,6 +496,9 @@ fn spawn_ticker(handle: AppHandle, shared: Shared) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Update check at start (M9): signed releases on GitHub.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_data_dir().ok();
             let store = Store::load(dir.as_deref(), &SPEEDS);
@@ -498,6 +530,11 @@ pub fn run() {
             new_campaign,
             build_facility,
             recruit_unit,
+            form_group,
+            disband_group,
+            move_group,
+            attack,
+            end_day,
             launch_operation,
             quit
         ])
@@ -513,10 +550,17 @@ mod tests {
 
     #[test]
     fn an_operation_is_paid_at_the_start_and_settled_once_at_the_end() {
-        let campaign = Campaign::new(3);
+        let mut campaign = Campaign::new(3);
         let id = campaign.region.outposts[0].id;
         let squads: Vec<String> = campaign.roster.iter().map(|u| u.callsign.clone()).collect();
-        let op = campaign.prepare(id, &squads).unwrap();
+        let group = campaign.form_group(&squads).unwrap();
+        let target = campaign.region.outposts[0].cell;
+        campaign.groups[0].cell = campaign
+            .region
+            .neighbours(target)
+            .find(|&n| campaign.region.is_land(n))
+            .unwrap();
+        let op = campaign.prepare_group(group, id).unwrap();
         let mut app = App {
             session: Some(Session::new(OPERATION, op.mission.clone(), op.seed)),
             store: Store {
@@ -548,11 +592,14 @@ mod tests {
         app.settle_operation();
         app.settle_operation();
         let c = app.store.data.campaign.as_ref().unwrap();
-        assert_eq!(
-            c.credits,
-            sim::START_CREDITS - op.sortie_cost + sim::STIPEND
-        );
-        assert_eq!(c.day, 2, "settled once");
+        assert_eq!(c.credits, sim::START_CREDITS - op.sortie_cost);
+        let settled = c
+            .log
+            .iter()
+            .filter(|e| matches!(e, sim::LogEntry::Operation { .. }))
+            .count();
+        assert_eq!(settled, 1, "settled once");
+        assert!(c.group(group).unwrap().fought);
         assert!(app.operation.is_none());
     }
 

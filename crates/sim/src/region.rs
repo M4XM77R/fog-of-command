@@ -208,6 +208,7 @@ impl Region {
             base: Cell { x: 0, y: 0 },
             outposts: Vec::new(),
         };
+        region.sink_islands();
         region.base = region.find_base();
         let mut rng = stream(seed, STREAM_OUTPOSTS);
         region.outposts = region.place_outposts(&mut rng);
@@ -221,12 +222,32 @@ impl Region {
         self.terrain[(cell.y * self.width + cell.x) as usize]
     }
 
-    fn cells(&self) -> impl Iterator<Item = Cell> + '_ {
+    pub fn cells(&self) -> impl Iterator<Item = Cell> + '_ {
         (0..self.height).flat_map(move |y| (0..self.width).map(move |x| Cell { x, y }))
     }
 
-    fn inside(&self, cell: Cell) -> bool {
+    pub fn inside(&self, cell: Cell) -> bool {
         cell.x >= 0 && cell.y >= 0 && cell.x < self.width && cell.y < self.height
+    }
+
+    /// Row-major index of a cell inside the map.
+    pub fn index(&self, cell: Cell) -> usize {
+        (cell.y * self.width + cell.x) as usize
+    }
+
+    pub fn is_land(&self, cell: Cell) -> bool {
+        self.inside(cell) && self.at(cell) != Terrain::Sea
+    }
+
+    /// The four cells next to this one that are on the map.
+    pub fn neighbours(&self, cell: Cell) -> impl Iterator<Item = Cell> + '_ {
+        [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .map(move |(dx, dy)| Cell {
+                x: cell.x + dx,
+                y: cell.y + dy,
+            })
+            .filter(|&c| self.inside(c))
     }
 
     /// Land next to water (the map's edge does not count).
@@ -251,6 +272,42 @@ impl Region {
             .filter(|&c| self.is_coastal(c))
             .min_by_key(|&c| (c.dist2(anchor), c.y, c.x))
             .unwrap_or(anchor)
+    }
+
+    /// Only the largest landmass stays; smaller islands go under water, so
+    /// the base and every outpost are connected on the front map.
+    fn sink_islands(&mut self) {
+        let mut component = vec![usize::MAX; self.terrain.len()];
+        let mut sizes: Vec<usize> = Vec::new();
+        let land: Vec<Cell> = self.cells().filter(|&c| self.is_land(c)).collect();
+        for start in land {
+            if component[self.index(start)] != usize::MAX {
+                continue;
+            }
+            let id = sizes.len();
+            let mut size = 0;
+            component[self.index(start)] = id;
+            let mut stack = vec![start];
+            while let Some(cell) = stack.pop() {
+                size += 1;
+                let next: Vec<Cell> = self
+                    .neighbours(cell)
+                    .filter(|&n| self.is_land(n) && component[self.index(n)] == usize::MAX)
+                    .collect();
+                for n in next {
+                    component[self.index(n)] = id;
+                    stack.push(n);
+                }
+            }
+            sizes.push(size);
+        }
+        // The first of the largest, in reading order: deterministic.
+        let biggest = (0..sizes.len()).max_by_key(|&i| (sizes[i], usize::MAX - i));
+        for (t, c) in self.terrain.iter_mut().zip(component) {
+            if Some(c) != biggest {
+                *t = Terrain::Sea;
+            }
+        }
     }
 
     fn place_outposts(&self, rng: &mut ChaCha8Rng) -> Vec<Outpost> {
@@ -401,6 +458,22 @@ mod tests {
             assert_eq!(r.terrain.len(), (WIDTH * HEIGHT) as usize);
             assert!(r.terrain.contains(&Terrain::Sea), "seed {seed}");
             assert!(r.is_coastal(r.base), "seed {seed}: base not at the sea");
+            let mut land = vec![r.base];
+            let mut seen = vec![r.base];
+            while let Some(c) = land.pop() {
+                for n in r.neighbours(c) {
+                    if r.is_land(n) && !seen.contains(&n) {
+                        seen.push(n);
+                        land.push(n);
+                    }
+                }
+            }
+            let all_land = r.cells().filter(|&c| r.is_land(c)).count();
+            assert_eq!(
+                seen.len(),
+                all_land,
+                "seed {seed}: land cut off from the base"
+            );
             assert_eq!(r.outposts.len(), OUTPOSTS, "seed {seed}");
             let strongholds = r
                 .outposts

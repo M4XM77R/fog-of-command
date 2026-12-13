@@ -69,6 +69,12 @@ Auftrag erfüllt, eigene Leute sicher, Zivilisten geschützt, Einsatzregeln eing
 | M6 | Hauptmenü, Tutorial-Mission, Story-Rahmen | Ein neuer Spieler startet das Spiel, lernt im Training alle Bedienelemente ohne Erklärung von außen und spielt danach "Nightlight" mit Story-Einbettung bis zum Epilog |
 | M7 | Gegner ausschalten (Takedown) | Trupps können Gruppen leise überwältigen (sie pirschen sich bis auf Reichweite heran, die Karte zeigt den Ring), laut gilt je nach Einsatzregel als Verstoß |
 | M8 | Kampagne mit Basisbau, Region und Einsätzen aus dem Seed | Neue Kampagne starten, Basis ausbauen, Einheiten kaufen, generierte Einsätze spielen, bis alle Außenposten genommen sind |
+| M9 | Front und Gegenangriffe | Kampfgruppen ziehen auf der Karte, die Front verschiebt sich, Miliz schlägt zurück; Gefechte automatisch oder selbst geführt; Kampagne kann gewonnen und verloren werden |
+| M10 | Gefechte selbst führen | Gefechtseinsätze (Sektor nehmen/halten) mit abstraktem Abnutzungskampf; Auto-Gefechte über dieselbe Sim |
+| M11 | Nachschub | Treibstoff und Munition als Vorräte neben Credits |
+| M12 | Veteranen | Einheiten sammeln Erfahrung, können ausfallen |
+| M13 | Luft und See | steuerbare Luft- und Seeeinheiten |
+| M14 | Wetter, Tag/Nacht, sichtbarer Basisbau | |
 
 ## Rahmen und Story (ab M6)
 Fiktives Bergland **Valdora**, elf Monate nach einem Waffenstillstand; Schmugglernetze füllen die Lücke. Der Spieler ist die neue Einsatzleitung ("Control") der **Task Unit Lantern**, einer kleinen Rettungseinheit unter internationalem Mandat. Truppführer: Sgt. Ida Brandt (Eagle, erfahren), Cpl. Theo Lindqvist (Viper, frisch). Ausbilder: Maj. Okoro, Rufname "Range". Ablauf: Intro → Training "Dry Run" (endet mit "This is real") → "Nightlight" → Epilog je Ergebnis. Die Story-Einsätze sind frei wählbar, nichts wird freigeschaltet. Die Kampagne (M8) ist ein eigener Modus daneben. Ton: nüchtern, ohne Heldenpathos.
@@ -83,13 +89,25 @@ Kurswechsel: Neben Training und Story-Einsätzen gibt es eine **Kampagne**. Lant
 
 - **Region aus dem Seed:** 20 × 14 Felder à 1 km (Meer im Westen, Berge im Osten, dazwischen Küste, Ebene, Wald, Hügel). Basis an der Küste. 7 feindliche Außenposten (Lager, Depot, Radarstation, Hafen, Flugfeld, zuletzt eine Festung), je weiter weg, desto stärker (Stärke 1 bis 5). Gleicher Seed, gleiche Region.
 - **Nebel auch hier:** Die Stärke eines Postens sieht der Spieler nur als Spanne (z. B. 2 bis 4). Mit Radar wird sie genau.
-- **Credits:** Start mit 600. Einnahmen nur aus Einsätzen: Belohnung des Postens mal Urteil (Commendation 100 %, Satisfactory 75 %, Under Review 40 %, Inquiry 25 %), nur bei Erfolg. Nach jedem Einsatz 60 Credits Mandatsgeld, damit man nie festsitzt.
+- **Credits:** Start mit 600 (leicht 800, schwer 450). Einnahmen: jeden Morgen Mandatsgeld (50, leicht 70, schwer 40) plus 25 pro genommenem Posten, dazu die Belohnung eines genommenen Postens (gespielt: mal Urteil, Commendation 100 %, Satisfactory 75 %, Under Review 40 %, Inquiry 25 %; automatisch: 60 %).
 - **Gebäude (Stufen):** Gefechtsstand (2/3/4 Einheiten pro Einsatz), Kaserne (Schützentrupp; Stufe 2 Aufklärer), Fahrzeughalle (Radpanzer; Stufe 2 Kampfpanzer), Hubschrauberlandeplatz (Luftlandetrupp), Hafen (Bootstrupp), Flugfeld (Aufklärungsflugzeug "Hawk" in jedem Einsatz), Radar (mehr Aufklärungspunkte, klarerer Funk, genaue Stärke), Feldlazarett (weniger Stress).
 - **Einheiten:** Jede Klasse ist im Einsatz ein Trupp mit eigenen Werten: Tempo, Sicht, Stressfaktor, **Lautstärke** (Anteil der feindlichen Entdeckungsreichweite) und **Takedown-Bonus**. Panzer: stark, aber weithin zu hören. Aufklärer: leise, sehen weit, schwach im Zugriff. Luftlandetrupp startet nahe am Ziel, Bootstrupp an einer Anlandestelle (nur Küstenposten). Jeder Einsatz kostet Treibstoff und Munition pro Einheit.
 - **Einsätze aus dem Seed:** Ein Einsatz gegen einen Posten wird als normale Missionsdatei erzeugt (Gebäude, Wachen, Checkpoint, Streifen, Informant mit 30 % Irrtum, Beobachtungsposten, Sperrzone, Funklöcher in Hügeln). Ziel: Geisel befreien, Unterlagen sichern oder Quartiermeister festnehmen; mechanisch immer sichern und zum Abholpunkt bringen. Drei Varianten, wo das Ziel wirklich ist.
-- **Folgen:** Erfolg nimmt den Posten. Scheitern verstärkt ihn (+1). Abbruch ändert nichts. Jeder Einsatz ist ein Tag. Ein Einsatz wird nur einmal gespielt (kein Neustart derselben Nacht).
+- **Folgen:** Erfolg nimmt den Posten. Scheitern verstärkt ihn (+1). Abbruch ändert nichts. Ein Einsatz wird nur einmal gespielt (kein Neustart derselben Nacht).
 - **Festung** erst nach 4 genommenen Posten. Alle 7 genommen: Kampagne gewonnen.
 - Einheiten gehen nicht verloren (noch nicht, siehe IDEAS.md).
+
+## Front (ab M9)
+Die Kampagne ist ein Feldzug in Runden: Lantern stabilisiert die Region gegen Milizen. Ein Zug ist ein Tag („End day“).
+
+- **Gebiet:** Jedes Landfeld gehört uns, der Miliz oder niemandem. Start: Umgebung der Basis unser, Umgebung der Posten ihres. Die Karte zeigt die Front (gelb) dort, wo unser Gebiet an ihres stößt. Nur die größte Landmasse bleibt, damit alles erreichbar ist.
+- **Kampfgruppen:** bis zu Gefechtsstand+1 Gruppen, je bis zu so viele Einheiten wie Einsatzplätze. Gebildet und aufgelöst nur in der Basis. Eine Gruppe marschiert pro Tag so weit wie ihre langsamste Einheit (Schützen, Boot, Panzer 2 Felder, Aufklärer und Radpanzer 3, Luftlandetrupp 4), nicht durch Posten oder Räuber. Durchquerte Felder werden unser. Danach kann sie noch einmal angreifen.
+- **Angriff** auf einen Nachbarposten oder sichtbare Räuber: **automatisch** (Kraftvergleich, Siegchance zwischen 10 und 90 %, Gelände hilft dem Verteidiger: Wald und Hügel +25 %, Berge +50 %) oder bei Posten **selbst geführt** als generierter Einsatz. Beides kostet Treibstoff. Sieg: Posten genommen, Umgebung wird unser, Gruppe rückt ein. Niederlage: Posten verstärkt, Gruppe weicht ein Feld Richtung Basis.
+- **Miliz:** Ab Tag 3 schickt alle paar Tage ein Posten eine Räuberbande los (Höchstzahl je Schwierigkeit). Räuber ziehen ein Feld pro Tag zum nächsten unbewachten genommenen Posten oder zur Basis und machen Felder wieder zu ihrem Gebiet. Eine Gruppe im Weg wird angegriffen. Ein genommener Posten hat eine kleine Besatzung, die verlieren kann; dann ist er wieder feindlich.
+- **Basis:** verteidigt sich mit 20 + 6 pro Gefechtsstand-Stufe plus allen Gruppen darin. Jeder Durchbruch kostet eine Verteidigung (leicht 4, normal 3, schwer 2), jede Woche wird eine repariert. Bei 0 fällt die Basis: Kampagne verloren.
+- **Nebel:** Räuber sieht man nur in Sichtweite (Basis 2 Felder, Gruppen 2, mit Aufklärer 3, genommene Posten 1; Radar +1 auf alles), ihre Stärke nur mit Radar. Die Siegchance zeigt die UI als Spanne aus der Schätzung.
+- **Spielstand:** Kampagnen älterer Versionen werden verworfen (`CAMPAIGN_VERSION`), Einstellungen bleiben.
+- **Updates:** Das Spiel prüft beim Start GitHub-Releases (signiert) und bietet „Update and restart“ an.
 
 ## Nicht im ersten Release
 Multiplayer, Spracherkennung, 3D, Missionseditor, KI-generierte Funksprüche.

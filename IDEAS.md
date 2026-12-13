@@ -26,9 +26,13 @@ Ideen außerhalb des aktuellen Meilensteins. Nicht bauen, nur sammeln.
 - Tutorial-Hinweis „1–9: Einheit“ zeigt bei einem Trupp „1–1“, kosmetisch.
 - Epilog wird in der UI per Schlüsselname gewählt; später eventuell als Missionsdaten.
 - Kampagne: Einheiten können ausfallen oder Erfahrung sammeln (Veteranen nach erfolgreichen Einsätzen).
-- Kampagne: Gegner schlägt zurück (Angriff auf die Basis, Posten werden zurückerobert), Zeitdruck pro Tag.
 - Kampagne: Einsatzziele jenseits von „sichern und rausbringen“ (Sprengen, Aufklären, Konvoi abfangen) brauchen neue Sim-Regeln.
 - Kampagne: echtes Wasser und Fahrzeuge, die nur auf Straßen fahren; Hubschrauber als eigene Einheit statt Startpunkt.
 - Kampagne: Basis als eigene Karte mit Gebäude-Plätzen statt Liste.
 - Kampagne: mehrere Spielstände, Seed beim Start eingeben.
 - Regionskarte: Straßen und Flüsse, Posten-Typ beeinflusst die Gebäude stärker.
+- Front: Balance-Bot klüger machen (Gruppen bündeln, Basis verteidigen), damit er als Schwierigkeits-Messlatte taugt.
+- Front: Räuber planen gemeinsam (zwei Banden auf ein Ziel), Posten verstärken sich mit der Zeit.
+- Front: Marschkosten nach Gelände (Berge langsamer, Straßen schneller).
+- Front: Ergebnis eines Auto-Gefechts als kurzes Funk-Popup statt nur im Logbuch.
+- Updates: Release-Notizen aus STATUS.md automatisch ins GitHub-Release schreiben.

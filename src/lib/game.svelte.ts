@@ -6,6 +6,11 @@ import {
   closeMission,
   getCampaign,
   launchOperation,
+  attack,
+  disbandGroup,
+  endDay,
+  formGroup,
+  moveGroup,
   newCampaign,
   recruitUnit,
   getProgress,
@@ -31,6 +36,8 @@ import type {
   Briefing,
   CampaignError,
   CampaignView,
+  Cell,
+  Difficulty,
   Facility,
   UnitClass,
   Command,
@@ -258,8 +265,28 @@ class Game {
     this.screen = "base";
   }
 
-  async newCampaign(): Promise<void> {
-    if (await this.campaignCall(newCampaign)) this.screen = "base";
+  async newCampaign(difficulty: Difficulty): Promise<void> {
+    if (await this.campaignCall(() => newCampaign(difficulty))) this.screen = "base";
+  }
+
+  async formGroup(units: string[]): Promise<boolean> {
+    return this.campaignCall(() => formGroup(units));
+  }
+
+  async disbandGroup(group: number): Promise<boolean> {
+    return this.campaignCall(() => disbandGroup(group));
+  }
+
+  async moveGroup(group: number, to: Cell): Promise<boolean> {
+    return this.campaignCall(() => moveGroup(group, to));
+  }
+
+  async attack(group: number, target: Cell): Promise<boolean> {
+    return this.campaignCall(() => attack(group, target));
+  }
+
+  async endDay(): Promise<boolean> {
+    return this.campaignCall(endDay);
   }
 
   async build(facility: Facility): Promise<boolean> {
@@ -271,11 +298,11 @@ class Game {
   }
 
   /** Generates the operation and opens its briefing. */
-  async launch(outpost: number, units: string[]): Promise<void> {
+  async launch(group: number, outpost: number): Promise<void> {
     this.menuOpen = false;
     this.helpOpen = false;
     try {
-      this.apply(await launchOperation(outpost, units));
+      this.apply(await launchOperation(group, outpost));
       this.campaignError = null;
       this.error = null;
       this.screen = "mission";

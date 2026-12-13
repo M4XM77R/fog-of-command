@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## Projekt
-**Fog of Command.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur. Seit M8 gibt es eine Kampagne: Basis ausbauen, Einheiten kaufen, Einsätze aus dem Seed.
+**Fog of Command.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur. Seit M8 gibt es eine Kampagne: Basis ausbauen, Einheiten kaufen, Einsätze aus dem Seed. Seit M9 ist sie ein Feldzug auf einer Frontkarte (Kampfgruppen, Miliz-Gegenangriffe, Tage als Runden).
 Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit lesen.
 
 ## Stack
@@ -15,7 +15,7 @@ Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit le
 ## Struktur
 ```
 crates/sim/     reine Simulation, ohne Tauri- oder UI-Abhängigkeit
-                (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs)
+                (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs, front.rs)
 src-tauri/      Commands und Events, nur dünne Brücke
 src/            Svelte-UI
 missions/       Missionsdaten
@@ -45,7 +45,11 @@ cargo test -p sim --test training          # Training "Dry Run" läuft über 25 
 scripts/install-launcher.sh                # Release bauen und Startmenü-Eintrag (Linux) anlegen/aktualisieren
 cargo run -p sim --example campaign -- 42  # Kampagnen-Region eines Seeds als ASCII (--json: CampaignView)
 cargo test -p sim --test operations -- --ignored --nocapture   # Siegquote des Bots je Poststärke
+cargo test -p sim --lib front_balance -- --ignored --nocapture # Feldzug-Bilanz eines simplen Bots je Schwierigkeit
+scripts/install-launcher.sh --release      # neuestes GitHub-Release als AppImage installieren
+git tag vX.Y.Z && git push origin vX.Y.Z   # Release bauen lassen (GitHub Actions), Version vorher in tauri.conf.json, Cargo.toml, package.json anheben
 ```
+Updates: Repo https://github.com/M4XM77R/fog-of-command (öffentlich). Der Updater-Signierschlüssel liegt in `~/.tauri/fog-of-command.key` und als Secret `TAURI_SIGNING_PRIVATE_KEY`, nie im Repo.
 Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.
 

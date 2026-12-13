@@ -8,6 +8,7 @@ mod campaign;
 mod catalog;
 mod command;
 mod debrief;
+mod front;
 mod geom;
 mod history;
 mod intel;
@@ -25,8 +26,8 @@ mod tutorial;
 mod world;
 
 pub use campaign::{
-    Campaign, CampaignError, CampaignView, FacilityView, LogEntry, Operation, OperationResult,
-    OutpostStatus, OutpostView, RecruitView, START_CREDITS, STIPEND,
+    CAMPAIGN_VERSION, Campaign, CampaignError, CampaignView, FacilityView, LogEntry, Operation,
+    OperationResult, OutpostStatus, OutpostView, RecruitView, START_CREDITS,
 };
 pub use catalog::{Facility, UnitClass, UnitStats};
 pub use command::{Action, ActionKind, Codeword, CodewordOrder, Command, ScheduledCommand};
@@ -34,6 +35,7 @@ pub use debrief::{
     BuildingTruth, Criterion, Debrief, Detail, EnemyTruth, FailReason, Grade, Grading, IntelCheck,
     Outcome, Takedown, TakedownResult, UnitTruth, Verdict,
 };
+pub use front::{BattleKind, Difficulty, Group, GroupView, Raider, RaiderView, Side, TargetView};
 pub use geom::{Pos, Tick, Waypoint};
 pub use history::{History, Marker, MarkerKind, StressCurve, Unscrambled};
 pub use intel::{Reliability, Source};
