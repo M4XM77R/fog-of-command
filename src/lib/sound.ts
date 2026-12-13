@@ -98,6 +98,7 @@ export function play(entries: RadioEntry[]): void {
     case "contact":
     case "compromised":
     case "taking_cover":
+    case "subdue_failed":
       hiss(0.35, 0.09);
       beep(900, 0.37, 0.12, 0.08);
       break;

@@ -37,8 +37,19 @@ fn secure() -> Command {
     Command::order("Eagle", Action::Secure("Training House".into()))
 }
 
+/// Subdue the first contact Eagle reported that is not yet down.
+fn subdue(sim: &Simulation) -> Option<Command> {
+    sim.picture()
+        .contacts()
+        .iter()
+        .find(|c| c.id.starts_with('C') && c.detained.is_none())
+        .and_then(|c| c.id[1..].parse().ok())
+        .map(|n| Command::order("Eagle", Action::Subdue(n)))
+}
+
 struct Run {
     outcome: Option<Outcome>,
+    takedowns: usize,
     verdict: Option<Verdict>,
     tutorial: Tutorial,
 }
@@ -81,6 +92,13 @@ fn play(seed: u64) -> Run {
                 sim.issue(report.clone());
                 last = Some(report);
             }
+            // Try again whenever Eagle is free: too far off, it says "no contact".
+            Some(Trigger::Takedown) if !busy(&sim) => {
+                if let Some(order) = subdue(&sim) {
+                    sim.issue(order.clone());
+                    last = Some(order);
+                }
+            }
             _ => {}
         }
         listen(&mut t);
@@ -93,7 +111,7 @@ fn play(seed: u64) -> Run {
                 continue;
             };
             let next = match &report.kind {
-                ReportKind::SayAgain => last.clone(),
+                ReportKind::SayAgain | ReportKind::ConfirmOrder { .. } => last.clone(),
                 // At the door, by whatever report says so.
                 ReportKind::RouteComplete => Some(secure()),
                 ReportKind::WaypointReached { waypoint, .. } if waypoint == "Door" => {
@@ -107,6 +125,22 @@ fn play(seed: u64) -> Run {
                     Some(secure())
                 }
                 ReportKind::SecureFailed { .. } => last.clone(),
+                // The takedown left Eagle off the route: on to the door, or
+                // home if Eagle already has her.
+                ReportKind::DetaineesSecured { .. } => {
+                    let (name, x, y) = if sim.picture().units()[0].escorting {
+                        ("Range Gate", 20, -20)
+                    } else {
+                        ("Door", 232, 242)
+                    };
+                    Some(Command::order(
+                        "Eagle",
+                        Action::SetRoute(vec![Waypoint {
+                            name: name.into(),
+                            pos: Pos::from_metres(x, y),
+                        }]),
+                    ))
+                }
                 ReportKind::ObjectiveSecured { .. } => Some(Command::order(
                     "Eagle",
                     Action::SetRoute(vec![Waypoint {
@@ -140,8 +174,18 @@ fn play(seed: u64) -> Run {
             break;
         }
     }
+    if std::env::var("DBG").is_ok() && sim.outcome().is_none() {
+        for e in sim.picture().radio_log().iter().rev().take(90).rev() {
+            match e {
+                RadioEntry::Report(r) => eprintln!("{r}"),
+                other => eprintln!("{other:?}"),
+            }
+        }
+        eprintln!("step {:?}", t.current());
+    }
     Run {
         outcome: sim.outcome(),
+        takedowns: sim.debrief().map_or(0, |d| d.takedowns.len()),
         verdict: sim.debrief().map(|d| d.verdict),
         tutorial: t,
     }
@@ -153,6 +197,7 @@ fn training_runs_from_first_to_last_step_with_its_fixed_seed() {
     let run = play(seed);
     assert_eq!(run.outcome, Some(Outcome::Success));
     assert_eq!(run.verdict, Some(Verdict::Commendation));
+    assert_eq!(run.takedowns, 1, "Red Team taken out once, silently");
     assert!(
         run.tutorial.is_done(),
         "stuck at {:?}",
@@ -165,6 +210,7 @@ fn training_never_gets_stuck_whatever_the_seed() {
     for seed in 0..25 {
         let run = play(seed);
         assert_eq!(run.outcome, Some(Outcome::Success), "seed {seed}");
+        assert!(run.takedowns >= 1, "seed {seed}: no takedown");
         assert!(
             run.tutorial.is_done(),
             "seed {seed}: stuck at {:?}",

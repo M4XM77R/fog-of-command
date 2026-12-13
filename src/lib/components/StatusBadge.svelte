@@ -10,6 +10,7 @@
     halted: "■",
     route_complete: "✓",
     securing: "⊕",
+    subduing: "⊗",
     returning: "↩",
     grounded: "▽",
     observing: "◉",
@@ -28,7 +29,8 @@
   }
   .halted,
   .returning,
-  .securing {
+  .securing,
+  .subduing {
     color: var(--unknown);
   }
   .route_complete {

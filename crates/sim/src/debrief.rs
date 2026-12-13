@@ -116,6 +116,35 @@ pub struct EnemyTruth {
     pub pos: Pos,
     /// The contact numbers units gave it (`C1`, ...). Empty: never seen.
     pub contacts: Vec<String>,
+    /// Subdued by a squad (M7).
+    pub detained: bool,
+    /// Slipped away during the takedown.
+    pub escaped: u32,
+}
+
+/// One takedown as it really went (M7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Takedown {
+    pub squad: String,
+    /// The contact number in the order.
+    pub contact: String,
+    pub at: Tick,
+    pub result: TakedownResult,
+    /// Counted against the rules of engagement.
+    pub violation: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TakedownResult {
+    /// No noise. `reported` is what the squad said it holds.
+    Silent {
+        detained: u32,
+        escaped: u32,
+        reported: u32,
+    },
+    /// It turned loud: alarm.
+    Loud,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -154,6 +183,7 @@ pub struct Debrief {
     pub buildings: Vec<BuildingTruth>,
     pub units: Vec<UnitTruth>,
     pub intel: Vec<IntelCheck>,
+    pub takedowns: Vec<Takedown>,
     /// How the night was set up (mission variant), if the mission has variants.
     pub variant: Option<String>,
     /// Stress curves, replay markers, garbled calls in clear.
@@ -237,6 +267,8 @@ impl Debrief {
                     start: enemy.start,
                     pos: enemy.pos,
                     contacts: labels.into_iter().map(|l| format!("C{l}")).collect(),
+                    detained: enemy.detained,
+                    escaped: enemy.escaped,
                 }
             })
             .collect();
@@ -296,6 +328,7 @@ impl Debrief {
                 })
                 .collect(),
             intel,
+            takedowns: world.takedowns.clone(),
             variant: mission.variant.clone(),
             history,
         }

@@ -12,6 +12,7 @@
     PlayerPicture,
     Pos,
     ReplayFrame,
+    SubdueAim,
     Tick,
     UnitKind,
     Waypoint,
@@ -37,6 +38,7 @@
     onpick,
     pickBuildings = false,
     extent = [],
+    aim = null,
   }: {
     briefing: Briefing;
     time?: Tick;
@@ -59,6 +61,8 @@
     pickBuildings?: boolean;
     /** More points the map must show, so it keeps its size between phases. */
     extent?: Pos[];
+    /** A takedown being ordered: ring of the range around the squad. */
+    aim?: SubdueAim | null;
   } = $props();
 
   const MARGIN_M = 30;
@@ -72,7 +76,13 @@
   /** Enemies and units as they really were: at the replay moment, else at the end. */
   const truthEnemies = $derived(
     truth
-      ? truth.enemies.map((e) => ({ start: e.pos, pos: e.pos, strength: e.strength, searching: e.searching }))
+      ? truth.enemies.map((e) => ({
+          start: e.pos,
+          pos: e.pos,
+          strength: e.strength,
+          searching: e.searching,
+          detained: e.detained,
+        }))
       : (debrief?.enemies ?? []).map((e) => ({ ...e, searching: false })),
   );
   const truthUnits = $derived(truth?.units ?? debrief?.units ?? []);
@@ -173,6 +183,16 @@
       return { brief: b, picture: p, fix, pos: est?.pos ?? fix?.pos ?? b.start, radius: est?.radius ?? 0 };
     }),
   );
+
+  /** Range ring and line to the target while a subdue order is built. */
+  const reach = $derived.by(() => {
+    const range = briefing.subdue?.range ?? 0;
+    const from = units.find((x) => x.brief.callsign === aim?.unit);
+    if (!aim || !from || range <= 0) return null;
+    const c = contacts.find((x) => x.id === aim.contact) ?? null;
+    const d = c ? Math.hypot(c.pos.x - from.pos.x, c.pos.y - from.pos.y) : null;
+    return { pos: from.pos, range, target: c?.pos ?? null, d, inside: d !== null && d <= range };
+  });
 
   const kindShape = (kind: UnitKind, s: number) =>
     kind === "squad"
@@ -325,6 +345,7 @@
         <g
           class="contact {c.reliability}"
           class:lost={c.lost !== null}
+          class:detained={c.detained !== null}
           class:informant={c.source.type === "informant"}
           class:selected={c.id === selectedContact}
           opacity={fade(time - c.observed)}
@@ -349,7 +370,9 @@
             <path class="mark" d="M0 {-u * 1.3} L{u * 1.3} 0 L0 {u * 1.3} L{-u * 1.3} 0 Z" />
           {/if}
           <text class="label" x={u * 1.8} y={u * 0.4} font-size={u * 1.1}>
-            {t("map.contact_label", { id: c.id, age: age(time - c.observed) })}
+            {c.detained !== null
+              ? t("map.detained", { id: c.id })
+              : t("map.contact_label", { id: c.id, age: age(time - c.observed) })}
           </text>
         </g>
       {/each}
@@ -357,14 +380,16 @@
 
     {#if showTruth && debrief}
       {#each truthEnemies as e, k (k)}
-        <g class="truth-enemy" class:searching={e.searching}>
+        <g class="truth-enemy" class:searching={e.searching} class:detained={e.detained}>
           {#if e.start.x !== e.pos.x || e.start.y !== e.pos.y}
             <line x1={sx(e.start)} y1={sy(e.start)} x2={sx(e.pos)} y2={sy(e.pos)} />
           {/if}
           <g transform="translate({sx(e.pos)} {sy(e.pos)})">
             <path d="M{-u} {-u} L{u} {u} M{u} {-u} L{-u} {u}" />
             <text x={u * 1.4} y={u * 1.6} font-size={u}>
-              {t("map.truth_enemy", { n: e.strength })}{e.searching ? ` · ${t("map.searching")}` : ""}
+              {t("map.truth_enemy", { n: e.strength })}{e.searching ? ` · ${t("map.searching")}` : ""}{e.detained
+                ? ` · ${t("debrief.enemy_detained")}`
+                : ""}
             </text>
           </g>
         </g>
@@ -383,6 +408,21 @@
         <line x1="0" x2="0" y1={-u} y2={u} />
       </g>
     {/each}
+
+    {#if showPicture && reach}
+      <g class="reach" class:inside={reach.inside}>
+        <circle cx={sx(reach.pos)} cy={sy(reach.pos)} r={metres(reach.range)} />
+        {#if reach.target && reach.d !== null}
+          <line x1={sx(reach.pos)} y1={sy(reach.pos)} x2={sx(reach.target)} y2={sy(reach.target)} />
+          <text
+            x={(sx(reach.pos) + sx(reach.target)) / 2}
+            y={(sy(reach.pos) + sy(reach.target)) / 2 - u * 0.6}
+            font-size={u * 1.1}
+            text-anchor="middle">{t("map.subdue_distance", { d: Math.round(reach.d / 1000) })}</text
+          >
+        {/if}
+      </g>
+    {/if}
 
     {#if showPicture}
       {#each units as unit (unit.brief.callsign)}
@@ -424,6 +464,28 @@
 </section>
 
 <style>
+  .reach circle {
+    fill: rgba(242, 193, 78, 0.06);
+    stroke: var(--unknown);
+    stroke-dasharray: 2 2;
+    stroke-width: 0.6;
+  }
+  .reach line {
+    stroke: var(--unknown);
+    stroke-width: 0.5;
+    stroke-dasharray: 3 2;
+  }
+  .reach text {
+    fill: var(--unknown);
+    font-family: var(--font-mono);
+  }
+  .reach.inside circle,
+  .reach.inside line {
+    stroke: var(--civilian);
+  }
+  .reach.inside text {
+    fill: var(--civilian);
+  }
   section {
     position: relative;
     height: 100%;
@@ -482,6 +544,9 @@
   }
   .truth-enemy.searching path {
     stroke-width: 2;
+  }
+  .truth-enemy.detained {
+    opacity: 0.5;
   }
   .exfil circle {
     fill: color-mix(in srgb, var(--civilian) 8%, transparent);
@@ -632,6 +697,13 @@
   }
   .contact.lost .mark {
     stroke-dasharray: 3 2;
+  }
+  .contact.detained .mark {
+    fill: none;
+    stroke-dasharray: 1 3;
+  }
+  .contact.detained .area {
+    display: none;
   }
   .contact.selected .mark {
     stroke: var(--text);

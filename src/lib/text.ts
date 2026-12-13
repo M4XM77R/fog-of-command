@@ -21,6 +21,8 @@ export function actionText(action: Action): string {
       return t("action.set_route", { points: action.data.map((w) => w.name).join(", ") });
     case "secure":
       return t("action.secure", { building: action.data });
+    case "subdue":
+      return t("action.subdue", { id: `C${action.data}` });
     case "report":
       return t("action.report");
   }
@@ -108,6 +110,12 @@ export function reportText(kind: ReportKind, gaps: Gap[] = [], tone: Tone = "cal
       return t("report.objective_not_found", { building: name(kind.data.building) });
     case "secure_failed":
       return t(`report.secure_failed.${kind.data.reason}`, { building: name(kind.data.building) });
+    case "subdued":
+      return toned("report.subdued", tone, { id: `C${kind.data.contact}`, n: kind.data.detained });
+    case "subdue_failed":
+      return toned(`report.subdue_failed.${kind.data.reason}`, tone, { id: `C${kind.data.contact}` });
+    case "detainees_secured":
+      return toned("report.detainees_secured", tone, { id: `C${kind.data.contact}` });
     case "drone_launched":
       return t("report.drone_launched");
     case "drone_returning":
@@ -138,6 +146,7 @@ export function isAlert(kind: ReportKind): boolean {
     kind.type === "compromised" ||
     kind.type === "objective_not_found" ||
     kind.type === "secure_failed" ||
+    kind.type === "subdue_failed" ||
     kind.type === "drone_returning" ||
     kind.type === "say_again" ||
     kind.type === "confirm_order" ||

@@ -101,6 +101,8 @@
     taking_cover: "▼",
     secured: "★",
     not_found: "?",
+    subdued: "⊗",
+    subdue_loud: "‼",
   };
   /** The important markers only; garbled and lost calls are counted, not marked. */
   const markers = $derived(debrief.history.markers.filter((m) => m.kind !== "garbled" && m.kind !== "lost"));
@@ -113,7 +115,7 @@
   // --- Story (M6): what came of it. Text only, chosen by outcome and grades. ---
   function story(part: string): string | null {
     const key = `story.${picture.briefing.text_key}.${part}`;
-    return picture.briefing.text_key && has(key) ? t(key) : null;
+    return picture.briefing.text_key && has(key) ? t(key, picture.briefing.text_params) : null;
   }
   const epilogue = $derived(
     (debrief.outcome.type === "failed" ? story(`epilogue.failed.${debrief.outcome.reason}`) : null) ??
@@ -133,6 +135,7 @@
   }
 
   function variantText(v: string): string {
+    if (game.isOperation) return t("variant.operation", { building: v });
     const key = `variant.${v}`;
     return has(key) ? t(key) : v;
   }
@@ -162,12 +165,20 @@
 <div class="screen">
   <header>
     <PhaseBar
-      nextLabel={next ? t("nav.next_mission", { name: missionTitle(next.text_key, next.name) }) : t("nav.restart_new")}
-      onnext={() => (next ? game.open(next.id) : game.restart(false))}
+      nextLabel={game.isOperation
+        ? t("base.return")
+        : next
+          ? t("nav.next_mission", { name: missionTitle(next.text_key, next.name) })
+          : t("nav.restart_new")}
+      onnext={() => (game.isOperation ? game.toMenu() : next ? game.open(next.id) : game.restart(false))}
     >
       {#snippet extra()}
-        <button onclick={() => game.toMenu()}>{t("nav.main_menu")}</button>
-        {#if next}
+        {#if !game.isOperation}
+          <button onclick={() => game.toMenu()}>{t("nav.main_menu")}</button>
+        {/if}
+        {#if game.isOperation}
+          <!-- Operations are played once. -->
+        {:else if next}
           <button onclick={() => game.restart(false)}>{t("nav.again")}</button>
         {:else}
           <button onclick={() => game.restart(true)}>{t("nav.restart_same")}</button>
@@ -249,10 +260,36 @@
         <li>
           {e.contacts.length > 0
             ? t("debrief.enemy_seen", { strength: strengthText(e.strength), labels: e.contacts.join(", ") })
-            : t("debrief.enemy_unseen", { strength: strengthText(e.strength) })}
+            : t("debrief.enemy_unseen", { strength: strengthText(e.strength) })}{e.detained
+            ? ` · ${t("debrief.enemy_detained")}`
+            : ""}{e.escaped > 0 ? ` · ${t("debrief.enemy_escaped", { n: e.escaped })}` : ""}
         </li>
       {/each}
     </ul>
+
+    {#if debrief.takedowns.length > 0}
+      <h2>{t("debrief.takedowns")}</h2>
+      <ul>
+        {#each debrief.takedowns as td, i (i)}
+          <li class={td.result.type === "silent" && td.result.escaped === 0 ? "good" : "bad"}>
+            {#if td.result.type === "silent"}
+              {t("debrief.takedown_silent", {
+                time: clock(td.at),
+                squad: td.squad,
+                contact: td.contact,
+                reported: td.result.reported,
+                detained: td.result.detained,
+              })}{td.result.escaped > 0 ? ` · ${t("debrief.takedown_escaped", { n: td.result.escaped })}` : ""}
+            {:else}
+              {t("debrief.takedown_loud", { time: clock(td.at), squad: td.squad, contact: td.contact })}
+            {/if}
+            {#if td.violation}
+              · {t("debrief.takedown_violation")}
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
     <h2>{t("debrief.buildings")}</h2>
     <ul>
@@ -460,6 +497,12 @@
   }
   .mark.secured {
     color: var(--civilian);
+  }
+  .mark.subdued {
+    color: var(--civilian);
+  }
+  .mark.subdue_loud {
+    color: var(--enemy);
   }
   .mark.taking_cover,
   .mark.not_found {

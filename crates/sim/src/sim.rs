@@ -14,7 +14,7 @@ use crate::picture::{Briefing, ChannelView, PlayerPicture, UnitKind};
 use crate::plan::Plan;
 use crate::radio::{Call, Channel, Reception, Speaker, UnitCall};
 use crate::replay::Replay;
-use crate::report::{Gap, Report, ReportKind};
+use crate::report::{Gap, Report, ReportKind, SubdueFailure};
 use crate::world::{Objective, Outbox, STRESS_MAX, WorldState};
 
 /// One random stream per purpose, all from the same seed. Adding a new kind of
@@ -220,6 +220,7 @@ impl Simulation {
         let alarm_before = self.world.alarm.is_some();
         out.extend(self.world.detect(now));
         out.extend(self.world.resolve_securing(now));
+        out.extend(self.world.resolve_subdue(now, &mut self.rng));
         if !alarm_before && self.world.alarm.is_some() {
             self.history.mark(now, MarkerKind::Alarm, None);
         }
@@ -460,6 +461,11 @@ impl Simulation {
             ReportKind::TakingCover { .. } => Some(MarkerKind::TakingCover),
             ReportKind::ObjectiveSecured { .. } => Some(MarkerKind::Secured),
             ReportKind::ObjectiveNotFound { .. } => Some(MarkerKind::NotFound),
+            ReportKind::Subdued { .. } => Some(MarkerKind::Subdued),
+            ReportKind::SubdueFailed {
+                reason: SubdueFailure::Loud,
+                ..
+            } => Some(MarkerKind::SubdueLoud),
             _ => None,
         };
         if let Some(marker) = marker {
@@ -1563,6 +1569,19 @@ mod tests {
     }
 
     #[test]
+    fn a_squad_is_noticed_at_its_signature_share_of_the_range() {
+        let mut m = op_mission();
+        m.enemies = vec![enemy("E", 20, 0, &[])];
+        m.squads[0].signature_pct = 50;
+        let plan = plan_with_routes(&m, vec![wp("A", 30, 0)], vec![]);
+        let mut sim = Simulation::new(&m, 1, &plan, vec![]);
+        let reports = sim.run_until(Tick(1000));
+        let first = reports.iter().find(|r| r.kind == ReportKind::Compromised);
+        // Half of 10 m: noticed 5 m away, 15 m after 150 ticks of 100 mm.
+        assert_eq!(first.map(|r| r.tick.0), Some(149));
+    }
+
+    #[test]
     fn secure_needs_the_squad_at_the_building() {
         let m = op_mission();
         let mut sim = sim_of(
@@ -2297,5 +2316,308 @@ mod m5_tests {
         assert_eq!(h.stress[0].samples.len(), 4, "one sample every 10 s");
         assert!(h.markers.iter().any(|m| m.kind == MarkerKind::Codeword));
         assert!(h.markers.iter().any(|m| m.kind == MarkerKind::Contact));
+    }
+}
+
+/// M7: subduing enemy groups.
+#[cfg(test)]
+mod m7_tests {
+    use super::*;
+    use crate::command::{Action, ActionKind};
+    use crate::debrief::TakedownResult;
+    use crate::history::MarkerKind;
+    use crate::picture::ReportedStatus;
+    use crate::report::SubdueFailure;
+
+    /// Eagle stands at the origin with a route west, a guard group 30 m east.
+    /// `subdue` is the mission's JSON entry (empty: no takedowns allowed).
+    fn mission(subdue: &str, guard_strength: u32, extra_enemies: &str) -> Mission {
+        let subdue = if subdue.is_empty() {
+            String::new()
+        } else {
+            format!(r#""subdue": {subdue},"#)
+        };
+        Mission::from_json(&format!(
+            r#"{{ "name": "m7", "position_report_interval_s": 0, {subdue}
+                 "enemy_detect_range_m": 20,
+                 "squads": [
+                   {{ "callsign": "Eagle", "start": {{ "x_m": 0, "y_m": 0 }},
+                      "speed_mm_per_s": 1000, "speed_jitter_mm_per_s": 0, "spot_range_m": 50,
+                      "route": [ {{ "name": "West", "x_m": -300, "y_m": 0 }} ] }} ],
+                 "enemies": [
+                   {{ "id": "guard", "strength": {guard_strength},
+                      "start": {{ "x_m": 30, "y_m": 0 }} }} {extra_enemies} ] }}"#
+        ))
+        .unwrap()
+    }
+
+    /// Takedowns always silent (`chance_pct` 100) or always loud (0).
+    fn rules(chance_pct: i64, extra: &str) -> String {
+        format!(
+            r#"{{ "chance_pct": {chance_pct}, "per_extra_enemy_pct": 0, "quiet_bonus_pct": 0,
+                 "approach_s": 5, "detain_s": 10 {extra} }}"#
+        )
+    }
+
+    fn subdue(contact: u32) -> Vec<ScheduledCommand> {
+        vec![ScheduledCommand::new(
+            Tick(1),
+            Command::order("Eagle", Action::Subdue(contact)),
+        )]
+    }
+
+    fn sim(m: &Mission, commands: Vec<ScheduledCommand>) -> Simulation {
+        Simulation::new(m, 1, &Plan::suggested(m), commands)
+    }
+
+    fn run(sim: &mut Simulation, ticks: u64) -> Vec<ReportKind> {
+        let mut out = Vec::new();
+        for _ in 0..ticks {
+            out.extend(sim.step().into_iter().map(|r| r.kind));
+        }
+        out
+    }
+
+    fn failed(contact: u32, reason: SubdueFailure) -> ReportKind {
+        ReportKind::SubdueFailed { contact, reason }
+    }
+
+    #[test]
+    fn without_rules_for_it_a_squad_cannot_subdue() {
+        let m = mission("", 1, "");
+        let mut s = sim(&m, subdue(1));
+        let log = run(&mut s, 10);
+        assert!(log.contains(&failed(1, SubdueFailure::NotAllowed)));
+        assert!(!s.world.enemies[0].detained);
+    }
+
+    #[test]
+    fn a_contact_too_far_or_unknown_is_refused_with_its_reason() {
+        let m = mission(&rules(100, r#", "range_m": 20"#), 1, "");
+        let mut s = sim(&m, subdue(1));
+        let log = run(&mut s, 10);
+        assert!(
+            log.contains(&failed(1, SubdueFailure::TooFar)),
+            "30 m > 20 m"
+        );
+        let mut s = sim(&mission(&rules(100, ""), 1, ""), subdue(7));
+        let log = run(&mut s, 10);
+        assert!(log.contains(&failed(7, SubdueFailure::NoContact)), "no C7");
+        assert!(s.world.takedowns.is_empty());
+    }
+
+    #[test]
+    fn a_squad_closing_in_follows_a_group_that_walks_away() {
+        let mut m = mission(&rules(100, ""), 1, "");
+        m.subdue.as_mut().unwrap().approach_s = 15;
+        m.enemies[0].patrol = vec![crate::mission::Point { x_m: 300, y_m: 0 }];
+        m.enemies[0].speed_mm_per_s = 700;
+        let mut s = sim(&m, subdue(1));
+        let log = run(&mut s, 400);
+        // Standing still, the squad would end up 40 m and more behind it.
+        assert!(
+            log.iter().any(|k| matches!(k, ReportKind::Subdued { .. })),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_silent_takedown_detains_the_group_and_binds_the_squad() {
+        let m = mission(&rules(100, ""), 1, "");
+        let mut s = sim(&m, subdue(1));
+        let log = run(&mut s, 50);
+        assert!(log.contains(&ReportKind::Acknowledged {
+            action: ActionKind::Subdue,
+            on: None
+        }));
+        assert!(!log.iter().any(|k| matches!(k, ReportKind::Subdued { .. })));
+        let x = s.world.units[0].pos.x;
+        assert!(
+            x > 0 && x < 30_000,
+            "closes in on the group (now at {x} mm)"
+        );
+        let log = run(&mut s, 50);
+        assert!(log.contains(&ReportKind::Subdued {
+            contact: 1,
+            detained: 1
+        }));
+        assert!(s.world.enemies[0].detained);
+        assert_eq!(s.world.units[0].pos, Pos::from_metres(30, 0));
+        assert_eq!(s.picture().units()[0].status, ReportedStatus::Subduing);
+        assert!(s.picture().contacts()[0].detained.is_some());
+        let log = run(&mut s, 100);
+        assert!(log.contains(&ReportKind::DetaineesSecured { contact: 1 }));
+        assert!(
+            !log.iter().any(|k| matches!(k, ReportKind::Contact { .. })),
+            "a detained group is no contact any more"
+        );
+        run(&mut s, 20);
+        assert!(s.world.units[0].pos.x < 30_000, "moves on west");
+        assert_eq!(s.world.alarm, None);
+        assert_eq!(s.world.rule_violations, 0);
+        assert!(
+            s.history
+                .markers
+                .iter()
+                .any(|m| m.kind == MarkerKind::Subdued)
+        );
+    }
+
+    #[test]
+    fn a_new_order_before_the_attempt_calls_it_off() {
+        let m = mission(&rules(100, ""), 1, "");
+        let mut commands = subdue(1);
+        commands.push(ScheduledCommand::new(
+            Tick(20),
+            Command::order("Eagle", Action::Halt),
+        ));
+        let mut s = sim(&m, commands);
+        let log = run(&mut s, 200);
+        assert!(!log.iter().any(|k| matches!(k, ReportKind::Subdued { .. })));
+        assert!(!s.world.enemies[0].detained);
+    }
+
+    #[test]
+    fn a_loud_takedown_raises_the_alarm_and_breaks_silent_only_rules() {
+        let m = mission(&rules(0, ""), 2, "");
+        let mut s = sim(&m, subdue(1));
+        let log = run(&mut s, 100);
+        assert!(log.contains(&failed(1, SubdueFailure::Loud)));
+        assert!(log.contains(&ReportKind::Compromised));
+        assert!(s.world.alarm.is_some());
+        assert!(!s.world.enemies[0].detained);
+        assert_eq!(s.world.rule_violations, 1);
+        assert_eq!(s.world.takedowns[0].result, TakedownResult::Loud);
+        assert!(s.world.takedowns[0].violation);
+        assert!(
+            s.history
+                .markers
+                .iter()
+                .any(|m| m.kind == MarkerKind::SubdueLoud)
+        );
+
+        // Loud allowed: no violation.
+        let m = mission(&rules(0, r#", "rules": "any""#), 2, "");
+        let mut s = sim(&m, subdue(1));
+        run(&mut s, 100);
+        assert!(s.world.alarm.is_some());
+        assert_eq!(s.world.rule_violations, 0);
+    }
+
+    #[test]
+    fn a_squad_already_spotted_acts_in_self_defence() {
+        let m = mission(&rules(0, ""), 2, "");
+        let mut s = sim(&m, subdue(1));
+        s.world.units[0].compromised = true;
+        run(&mut s, 100);
+        assert!(s.world.alarm.is_some());
+        assert_eq!(s.world.rule_violations, 0);
+        assert!(!s.world.takedowns[0].violation);
+    }
+
+    #[test]
+    fn the_chance_follows_numbers_pace_stress_and_experience() {
+        let m = mission(
+            r#"{ "chance_pct": 65, "per_extra_enemy_pct": 20, "quiet_bonus_pct": 10,
+                 "support_pct": 15, "tense_malus_pct": 15, "shaken_malus_pct": 30 }"#,
+            2,
+            "",
+        );
+        let mut s = sim(&m, Vec::new());
+        run(&mut s, 1);
+        let spec = m.subdue.clone().unwrap();
+        let w = &mut s.world;
+        assert_eq!(w.subdue_chance(&spec, 0, 0), 45, "two enemies: -20");
+        w.units[0].pace = crate::plan::Pace::Quiet;
+        assert_eq!(w.subdue_chance(&spec, 0, 0), 55);
+        w.units[0].stress_factor = 70;
+        assert_eq!(w.subdue_chance(&spec, 0, 0), 70, "experienced: +15");
+        w.units[0].stress = 50_000;
+        assert_eq!(w.subdue_chance(&spec, 0, 0), 55, "tense: -15");
+        w.units[0].stress = 90_000;
+        w.enemies[0].strength = 9;
+        assert_eq!(w.subdue_chance(&spec, 0, 0), 0, "never below 0");
+    }
+
+    #[test]
+    fn a_heavy_unit_adds_its_takedown_bonus() {
+        let mut m = mission(r#"{ "chance_pct": 50, "per_extra_enemy_pct": 0 }"#, 1, "");
+        m.squads[0].subdue_bonus_pct = 30;
+        let mut s = sim(&m, Vec::new());
+        run(&mut s, 1);
+        let spec = m.subdue.clone().unwrap();
+        assert_eq!(s.world.subdue_chance(&spec, 0, 0), 80);
+    }
+
+    #[test]
+    fn under_stress_one_may_slip_away_and_raise_the_alarm_later() {
+        let m = mission(
+            &rules(
+                100,
+                r#", "slip_tense_pct": 100, "escape_alarm_min_s": 30, "escape_alarm_max_s": 30"#,
+            ),
+            2,
+            "",
+        );
+        let mut s = sim(&m, subdue(1));
+        s.world.units[0].stress = 50_000;
+        let log = run(&mut s, 60);
+        assert!(
+            log.contains(&ReportKind::Subdued {
+                contact: 1,
+                detained: 2
+            }),
+            "the squad believes it has both"
+        );
+        assert_eq!(s.world.enemies[0].escaped, 1);
+        assert_eq!(
+            s.world.takedowns[0].result,
+            TakedownResult::Silent {
+                detained: 1,
+                escaped: 1,
+                reported: 2
+            }
+        );
+        assert_eq!(s.world.alarm, None);
+        run(&mut s, 300);
+        assert!(s.world.alarm.is_some(), "30 s after the takedown");
+        assert_eq!(s.world.alarm_pos, Some(Pos::from_metres(30, 0)));
+    }
+
+    #[test]
+    fn a_calm_squad_lets_nobody_slip_away() {
+        let m = mission(&rules(100, r#", "slip_tense_pct": 100"#), 2, "");
+        let mut s = sim(&m, subdue(1));
+        run(&mut s, 2000);
+        assert_eq!(s.world.enemies[0].escaped, 0);
+        assert_eq!(s.world.alarm, None);
+    }
+
+    #[test]
+    fn a_patrol_that_finds_the_empty_post_raises_the_alarm() {
+        let patrol = r#", { "id": "walker", "strength": 2, "start": { "x_m": 200, "y_m": 0 },
+            "patrol": [ { "x_m": 40, "y_m": 0 } ], "speed_mm_per_s": 2000 }"#;
+        let m = mission(&rules(100, ""), 1, patrol);
+        let mut s = sim(&m, subdue(1));
+        run(&mut s, 700);
+        assert!(s.world.enemies[0].detained);
+        assert_eq!(s.world.alarm, None, "not yet");
+        run(&mut s, 100);
+        assert!(s.world.units[0].pos.x < -10_000, "squad long gone west");
+        assert!(s.world.enemies[0].found);
+        assert_eq!(s.world.alarm_pos, Some(Pos::from_metres(30, 0)));
+    }
+
+    #[test]
+    fn takedowns_are_deterministic() {
+        let m = mission(&rules(50, ""), 2, "");
+        let outcome = |seed| {
+            let mut s = Simulation::new(&m, seed, &Plan::suggested(&m), subdue(1));
+            run(&mut s, 200);
+            s.world.takedowns.clone()
+        };
+        for seed in 0..5 {
+            assert_eq!(outcome(seed), outcome(seed));
+        }
     }
 }

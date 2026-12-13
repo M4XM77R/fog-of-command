@@ -184,6 +184,12 @@
     "spotted_again": 15,
     "calm_per_10s": 1
   },
+  "subdue": {
+    "rules": "silent_only",
+    "range_m": 60,
+    "chance_pct": 100,
+    "per_extra_enemy_pct": 0
+  },
   "tutorial": {
     "steps": [
       {
@@ -339,6 +345,19 @@
         "text": "contact_read",
         "chapter": 3,
         "highlight": "map"
+      },
+      {
+        "text": "subdue",
+        "chapter": 3,
+        "highlight": "orders",
+        "until": {
+          "type": "takedown"
+        }
+      },
+      {
+        "text": "subdue_read",
+        "chapter": 3,
+        "highlight": "radio"
       },
       {
         "text": "secure",

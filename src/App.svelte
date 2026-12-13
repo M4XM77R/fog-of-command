@@ -15,18 +15,21 @@
   import TitleScreen from "./lib/menu/TitleScreen.svelte";
   import IntroScreen from "./lib/menu/IntroScreen.svelte";
   import OperationsScreen from "./lib/menu/OperationsScreen.svelte";
+  import BaseScreen from "./lib/campaign/BaseScreen.svelte";
   import SettingsScreen from "./lib/menu/SettingsScreen.svelte";
   import ControlsScreen from "./lib/menu/ControlsScreen.svelte";
   import TutorialCard from "./lib/menu/TutorialCard.svelte";
   import PauseMenu from "./lib/menu/PauseMenu.svelte";
   import HelpOverlay from "./lib/menu/HelpOverlay.svelte";
   import { fade } from "svelte/transition";
-  import type { Pos } from "./lib/types";
+  import type { Pos, SubdueAim } from "./lib/types";
   import { wake } from "./lib/sound";
 
   /** Points the player marked on the map, offered as a route in the order bar. */
   let mapPoints = $state<Pos[]>([]);
   let selected = $state<string | null>(null);
+  /** The takedown being ordered, drawn as a range ring on the map. */
+  let aim = $state<SubdueAim | null>(null);
 
   onMount(() => {
     const pending = game.connect();
@@ -97,6 +100,8 @@
         <IntroScreen />
       {:else if game.screen === "operations"}
         <OperationsScreen />
+      {:else if game.screen === "base" && game.campaign}
+        <BaseScreen campaign={game.campaign} />
       {:else if game.screen === "settings"}
         <SettingsScreen />
       {:else if game.screen === "controls"}
@@ -121,11 +126,11 @@
             <UnitList {picture} time={game.time} bind:selected />
           </aside>
           <main data-tutorial="map">
-            <MapView briefing={picture.briefing} {picture} time={game.time} {selected} {mapPoints} {onpick} extent={game.menu.post_sites.map((s) => s.pos)} />
+            <MapView briefing={picture.briefing} {picture} time={game.time} {selected} {mapPoints} {onpick} {aim} extent={game.menu.post_sites.map((s) => s.pos)} />
           </main>
           <aside class="radio" data-tutorial="radio"><RadioLog briefing={picture.briefing} entries={game.radioLog} /></aside>
           <footer data-tutorial="orders">
-            <CommandBar {picture} bind:selected bind:mapPoints />
+            <CommandBar {picture} bind:selected bind:mapPoints bind:aim />
           </footer>
         </div>
       {:else}

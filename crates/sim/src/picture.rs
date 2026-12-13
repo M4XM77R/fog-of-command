@@ -1,15 +1,18 @@
 //! What the player knows. Built from the mission's public data, the plan, the
 //! player's own orders and the units' reports, never from the truth.
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
+use crate::catalog::UnitClass;
 use crate::command::{Action, ActionKind, Codeword, CodewordOrder, Command};
 use crate::geom::{Pos, Tick, Waypoint};
 use crate::intel::{Reliability, Source};
-use crate::mission::{AreaSpec, IntelClaim, Mission, ReconSpec};
+use crate::mission::{AreaSpec, IntelClaim, Mission, ReconSpec, SubdueRules};
 use crate::plan::{ContactRule, Pace, Plan};
 use crate::radio::Speaker;
-use crate::report::{Gap, Report, ReportKind};
+use crate::report::{Gap, Report, ReportKind, SubdueFailure};
 
 /// Without an acknowledgement this long after an order went out, Control
 /// counts it as not received.
@@ -77,6 +80,8 @@ pub struct UnitBrief {
     pub start: Pos,
     /// Squads only.
     pub experience: Option<Experience>,
+    /// What the squad is (M8 operations). `None` in the story missions.
+    pub class: Option<UnitClass>,
     /// Briefed marching speed in mm per tick (the player knows how fast their units go).
     #[serde(skip)]
     pub speed: i64,
@@ -105,6 +110,8 @@ pub struct Briefing {
     pub mission: String,
     /// Key of the mission texts in the language file, if any.
     pub text_key: Option<String>,
+    /// Values for the placeholders in those texts (generated operations).
+    pub text_params: BTreeMap<String, String>,
     /// `Tick(0)`: no time limit.
     pub time_limit: Tick,
     /// Expected time between two position reports. `Tick(0)`: none.
@@ -124,6 +131,16 @@ pub struct Briefing {
     pub radio_net: bool,
     /// Known places without radio contact.
     pub dead_zones: Vec<Area>,
+    /// Takedowns allowed (M7): the rules and how close a squad must be.
+    pub subdue: Option<SubdueBrief>,
+}
+
+/// What the player knows about takedowns: part of the rules of engagement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SubdueBrief {
+    pub rules: SubdueRules,
+    /// In mm.
+    pub range: i64,
 }
 
 impl Briefing {
@@ -136,6 +153,7 @@ impl Briefing {
                 kind: UnitKind::Squad,
                 start: s.start.to_pos(),
                 experience: Some(Experience::of(s.stress_factor_pct)),
+                class: s.class,
                 speed: per_tick(s.speed_mm_per_s),
                 jitter: per_tick(s.speed_jitter_mm_per_s),
                 spot_range: s.spot_range_m.max(0) * 1000,
@@ -151,6 +169,7 @@ impl Briefing {
                 kind: UnitKind::Drone,
                 start: d.base.to_pos(),
                 experience: None,
+                class: None,
                 speed: per_tick(d.speed_mm_per_s),
                 jitter: 0,
                 spot_range: d.spot_range_m.max(0) * 1000,
@@ -166,6 +185,7 @@ impl Briefing {
                 kind: UnitKind::Post,
                 start: site.to_waypoint().pos,
                 experience: None,
+                class: None,
                 speed: 0,
                 jitter: 0,
                 spot_range: post.spot_range_m.max(0) * 1000,
@@ -190,6 +210,7 @@ impl Briefing {
                     observed,
                     received: Tick(0),
                     lost: None,
+                    detained: None,
                 }),
                 IntelClaim::ObjectiveIn { building } => objective_tips.push(ObjectiveTip {
                     id,
@@ -202,6 +223,7 @@ impl Briefing {
         Self {
             mission: mission.name.clone(),
             text_key: mission.text_key.clone(),
+            text_params: mission.text_params.clone(),
             time_limit: mission.time_limit(),
             position_report_interval: mission.position_report_interval(),
             units,
@@ -233,6 +255,10 @@ impl Briefing {
                 .iter()
                 .flat_map(|r| r.dead_zones.iter().map(Area::from_spec))
                 .collect(),
+            subdue: mission.subdue.as_ref().map(|s| SubdueBrief {
+                rules: s.rules,
+                range: s.range_m * 1000,
+            }),
         }
     }
 }
@@ -313,6 +339,9 @@ pub struct ContactEntry {
     pub received: Tick,
     /// Set when the unit reported the group out of sight: the tick it was lost.
     pub lost: Option<Tick>,
+    /// Set when a squad reported it subdued (M7): the tick of that report.
+    /// Whether that is true, only the debrief tells.
+    pub detained: Option<Tick>,
 }
 
 /// The latest report about a building.
@@ -362,6 +391,8 @@ pub enum ReportedStatus {
     Halted,
     RouteComplete,
     Securing,
+    /// Busy with a takedown: closing in or detaining (M7).
+    Subduing,
     /// Drone flies home on its own.
     Returning,
     /// Drone on the ground.
@@ -439,6 +470,8 @@ pub struct UnitPicture {
     #[serde(skip)]
     securing: bool,
     #[serde(skip)]
+    subduing: bool,
+    #[serde(skip)]
     airborne: bool,
     #[serde(skip)]
     returning: bool,
@@ -513,6 +546,7 @@ impl PlayerPicture {
                     last_order: None,
                     halted: false,
                     securing: false,
+                    subduing: false,
                     airborne: false,
                     returning: false,
                 }
@@ -668,6 +702,7 @@ impl PlayerPicture {
                     observed: report.tick.0 as i64,
                     received: report.received,
                     lost: None,
+                    detained: None,
                 };
                 match existing {
                     Some(i) => self.contacts[i] = entry,
@@ -678,6 +713,12 @@ impl PlayerPicture {
                 let id = format!("C{contact}");
                 if let Some(entry) = self.contacts.iter_mut().find(|c| c.id == id) {
                     entry.lost = Some(report.tick);
+                }
+            }
+            ReportKind::Subdued { contact, .. } => {
+                let id = format!("C{contact}");
+                if let Some(entry) = self.contacts.iter_mut().find(|c| c.id == id) {
+                    entry.detained = Some(report.tick);
                 }
             }
             ReportKind::Building {
@@ -776,14 +817,17 @@ impl UnitPicture {
             Action::Halt => {
                 self.halted = true;
                 self.securing = false;
+                self.subduing = false;
             }
             Action::Resume => self.halted = false,
             Action::SetRoute(route) => {
                 self.set_route(route.clone());
                 self.route_complete = route.is_empty();
                 self.securing = false;
+                self.subduing = false;
             }
             Action::Secure(_) => self.securing = true,
+            Action::Subdue(_) => self.subduing = true,
             Action::Report => {}
         }
     }
@@ -842,13 +886,16 @@ impl UnitPicture {
                 ActionKind::SetRoute => {
                     self.route_complete = self.ordered_route.is_empty();
                     self.securing = false;
+                    self.subduing = false;
                 }
                 ActionKind::Halt => {
                     self.halted = true;
                     self.securing = false;
+                    self.subduing = false;
                 }
                 ActionKind::Resume => self.halted = false,
                 ActionKind::Secure => self.securing = true,
+                ActionKind::Subdue => self.subduing = true,
                 ActionKind::Report => {}
             },
             ReportKind::Acknowledged { on: Some(_), .. } => {}
@@ -883,6 +930,14 @@ impl UnitPicture {
             ReportKind::ObjectiveNotFound { .. } | ReportKind::SecureFailed { .. } => {
                 self.securing = false;
             }
+            ReportKind::Subdued { .. } => self.subduing = true,
+            ReportKind::DetaineesSecured { .. } => self.subduing = false,
+            ReportKind::SubdueFailed { reason, .. } => {
+                self.subduing = false;
+                if *reason == SubdueFailure::Loud {
+                    self.halted = true;
+                }
+            }
             ReportKind::DroneLaunched => {
                 self.airborne = true;
                 self.launched = Some(report.tick);
@@ -911,7 +966,7 @@ impl UnitPicture {
                 }
                 if *moving {
                     self.halted = false;
-                } else if !self.securing && !self.route_complete {
+                } else if !self.securing && !self.subduing && !self.route_complete {
                     self.halted = true;
                 }
             }
@@ -978,6 +1033,7 @@ impl UnitPicture {
             UnitKind::Drone if !self.airborne => ReportedStatus::Grounded,
             UnitKind::Drone if self.returning => ReportedStatus::Returning,
             _ if self.securing => ReportedStatus::Securing,
+            _ if self.subduing => ReportedStatus::Subduing,
             _ if self.halted => ReportedStatus::Halted,
             _ if self.route_complete => ReportedStatus::RouteComplete,
             _ => ReportedStatus::Moving,
@@ -1276,21 +1332,21 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&p).unwrap(),
             concat!(
-                r#"{"briefing":{"mission":"t","text_key":null,"time_limit":0,"position_report_interval":50,"#,
-                r#""units":[{"callsign":"Eagle","kind":"squad","start":{"x":0,"y":0},"experience":"regular"}],"#,
+                r#"{"briefing":{"mission":"t","text_key":null,"text_params":{},"time_limit":0,"position_report_interval":50,"#,
+                r#""units":[{"callsign":"Eagle","kind":"squad","start":{"x":0,"y":0},"experience":"regular","class":null}],"#,
                 r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0}}],"phase_lines":[],"no_go_zones":[],"exfil":null,"#,
                 r#""intel":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"#,
-                r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null}],"#,
-                r#""objective_tips":[],"drone_time":0,"radio_net":false,"dead_zones":[]},"#,
+                r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null}],"#,
+                r#""objective_tips":[],"drone_time":0,"radio_net":false,"dead_zones":[],"subdue":null},"#,
                 r#""units":[{"callsign":"Eagle","kind":"squad","ordered_route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"#,
                 r#""remaining_route":[],"last_position":{"tick":50,"pos":{"x":5000,"y":0}},"reached":["Blue"],"#,
                 r#""status":"moving","waiting":[],"fallback":[],"pace":"fast","on_contact":"continue","#,
                 r#""compromised":false,"escorting":false,"launched":null,"#,
                 r#""estimate":{"pos":{"x":0,"y":0},"radius":0},"last_order":null}],"#,
                 r#""contacts":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"strength":3,"#,
-                r#""reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null},"#,
+                r#""reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null},"#,
                 r#"{"id":"C1","source":{"type":"unit","callsign":"Eagle"},"pos":{"x":7000,"y":0},"strength":null,"#,
-                r#""reliability":"unclear","uncertainty":25000,"observed":60,"received":60,"lost":70}],"#,
+                r#""reliability":"unclear","uncertainty":25000,"observed":60,"received":60,"lost":70,"detained":null}],"#,
                 r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0},"report":null}],"objective_secured":false,"channel":{"on_air":null,"outbox":[]}}"#
             )
         );

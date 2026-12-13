@@ -5,20 +5,23 @@
   import { t } from "../i18n";
   import { orderText, wordText } from "../text";
   import { PLANNABLE_CODEWORDS } from "../types";
-  import type { Action, Codeword, Command, PlayerPicture, Pos, Waypoint } from "../types";
+  import type { Action, Codeword, Command, PlayerPicture, Pos, SubdueAim, Waypoint } from "../types";
 
   let {
     picture,
     selected = $bindable(),
     mapPoints = $bindable(),
-  }: { picture: PlayerPicture; selected: string | null; mapPoints: Pos[] } = $props();
+    aim = $bindable(null),
+  }: { picture: PlayerPicture; selected: string | null; mapPoints: Pos[]; aim?: SubdueAim | null } = $props();
 
-  type Kind = "halt" | "resume" | "advance" | "secure" | "report";
+  type Kind = "halt" | "resume" | "advance" | "secure" | "subdue" | "report";
 
   let kind = $state<Kind>("advance");
   /** `p:<name>` for a known place, `map` for the points marked on the map. */
   let place = $state("");
   let building = $state("");
+  /** Contact number to subdue, `null` until picked. */
+  let target = $state<number | null>(null);
   /** `""`: now, else the code word to wait for. */
   let when = $state<Codeword | "">("");
   /** Number for the next map point name ("P1", "P2", ...). */
@@ -29,9 +32,21 @@
   const unit = $derived(picture.units.find((u) => u.callsign === selected) ?? null);
   const kinds = $derived<Kind[]>(
     unit?.kind === "squad"
-      ? ["halt", "resume", "advance", "secure", "report"]
+      ? picture.briefing.subdue
+        ? ["halt", "resume", "advance", "secure", "subdue", "report"]
+        : ["halt", "resume", "advance", "secure", "report"]
       : ["halt", "resume", "advance", "report"],
   );
+
+  /** Contacts a squad could be sent after: own sightings not yet reported subdued. */
+  const targets = $derived(
+    picture.contacts
+      .filter((c) => c.source.type === "unit" && c.detained === null)
+      .map((c) => ({ id: c.id, number: Number(c.id.slice(1)) })),
+  );
+  $effect(() => {
+    if (target !== null && !targets.some((c) => c.number === target)) target = null;
+  });
 
   /** Control's own calls still waiting for the channel, with their text. */
   const outbox = $derived(
@@ -85,9 +100,24 @@
         return route ? { type: "set_route", data: route } : null;
       case "secure":
         return building ? { type: "secure", data: building } : null;
+      case "subdue":
+        return target !== null ? { type: "subdue", data: target } : null;
       case "report":
         return { type: "report" };
     }
+  });
+
+  // Show the takedown range on the map while a subdue order is being built.
+  $effect(() => {
+    aim = kind === "subdue" && unit ? { unit: unit.callsign, contact: target !== null ? `C${target}` : null } : null;
+  });
+  const rangeM = $derived(Math.round((picture.briefing.subdue?.range ?? 0) / 1000));
+  /** How far the picked contact is from where Control believes the squad is, in m. */
+  const distanceM = $derived.by(() => {
+    const c = picture.contacts.find((x) => x.id === `C${target}`);
+    if (!unit || !c) return null;
+    const p = unit.estimate.pos;
+    return Math.round(Math.hypot(c.pos.x - p.x, c.pos.y - p.y) / 1000);
   });
 
   const command = $derived<Command | null>(
@@ -166,6 +196,23 @@
           {/each}
         </select>
       </label>
+    {:else if kind === "subdue"}
+      <label>
+        <span>{t("cmd.contact")}</span>
+        <select bind:value={target}>
+          <option value={null} disabled>
+            {targets.length > 0 ? t("cmd.pick_contact") : t("cmd.no_contacts")}
+          </option>
+          {#each targets as c (c.id)}
+            <option value={c.number}>{c.id}</option>
+          {/each}
+        </select>
+      </label>
+      <span class="hint mono" class:far={distanceM !== null && distanceM > rangeM}>
+        {distanceM !== null
+          ? t("cmd.subdue_distance", { id: `C${target}`, d: distanceM, range: rangeM })
+          : t("cmd.subdue_range", { range: rangeM })}
+      </span>
     {/if}
 
     <label>
@@ -205,6 +252,15 @@
 </div>
 
 <style>
+  .hint {
+    align-self: center;
+    max-width: 260px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .hint.far {
+    color: var(--unknown);
+  }
   .bar {
     display: flex;
     flex-direction: column;

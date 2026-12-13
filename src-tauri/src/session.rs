@@ -4,8 +4,8 @@
 use serde::Serialize;
 pub use sim::Phase;
 use sim::{
-    Briefing, Command, Debrief, Event, Mission, Plan, PlanError, PlayerPicture, RadioEntry,
-    ReconMenu, Replay, ReplayFrame, Simulation, Tick, Tutorial, TutorialView, Verdict,
+    Briefing, Command, Debrief, Event, Mission, Outcome, Plan, PlanError, PlayerPicture,
+    RadioEntry, ReconMenu, Replay, ReplayFrame, Simulation, Tick, Tutorial, TutorialView, Verdict,
 };
 
 /// Game speeds the player can choose: 1:1, x2, x4.
@@ -150,6 +150,14 @@ impl Session {
                 .as_ref()
                 .and_then(|s| s.debrief())
                 .map(|d| d.verdict),
+            _ => None,
+        }
+    }
+
+    /// How the mission ended (debrief phase only, rule 1).
+    pub fn outcome(&self) -> Option<Outcome> {
+        match self.phase {
+            Phase::Debrief => self.sim.as_ref().and_then(Simulation::outcome),
             _ => None,
         }
     }

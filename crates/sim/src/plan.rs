@@ -63,14 +63,31 @@ pub struct Plan {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlanError {
-    TooManyPoints { spent: u32, available: u32 },
-    UnknownTip { index: usize },
-    UnknownPostSite { index: usize },
+    TooManyPoints {
+        spent: u32,
+        available: u32,
+    },
+    UnknownTip {
+        index: usize,
+    },
+    UnknownPostSite {
+        index: usize,
+    },
     NoDrone,
-    WrongSquadCount { expected: usize, got: usize },
+    WrongSquadCount {
+        expected: usize,
+        got: usize,
+    },
     AbortIsFixed,
-    CodewordTwice { squad: usize, codeword: Codeword },
-    UnknownBuilding { name: String },
+    CodewordTwice {
+        squad: usize,
+        codeword: Codeword,
+    },
+    UnknownBuilding {
+        name: String,
+    },
+    /// Contacts only exist once the mission runs: no takedown in the plan.
+    SubdueInPlan,
 }
 
 impl fmt::Display for PlanError {
@@ -185,10 +202,12 @@ impl Plan {
                         codeword: order.codeword,
                     });
                 }
-                if let Action::Secure(name) = &order.action {
-                    if mission.building(name).is_none() {
+                match &order.action {
+                    Action::Secure(name) if mission.building(name).is_none() => {
                         return Err(PlanError::UnknownBuilding { name: name.clone() });
                     }
+                    Action::Subdue(_) => return Err(PlanError::SubdueInPlan),
+                    _ => {}
                 }
             }
         }
@@ -293,7 +312,7 @@ mod tests {
             p.validate(&m),
             Err(PlanError::CodewordTwice { squad: 1, .. })
         ));
-        let mut p = base;
+        let mut p = base.clone();
         p.squads[0].on_codeword = vec![CodewordOrder {
             codeword: Codeword::Heron,
             action: Action::Secure("Castle".into()),
@@ -302,6 +321,12 @@ mod tests {
             p.validate(&m),
             Err(PlanError::UnknownBuilding { .. })
         ));
+        let mut p = base;
+        p.squads[0].on_codeword = vec![CodewordOrder {
+            codeword: Codeword::Heron,
+            action: Action::Subdue(1),
+        }];
+        assert_eq!(p.validate(&m), Err(PlanError::SubdueInPlan));
     }
 
     #[test]

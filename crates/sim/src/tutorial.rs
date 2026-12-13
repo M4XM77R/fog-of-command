@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::command::{ActionKind, Command};
 use crate::phase::Phase;
 use crate::picture::RadioEntry;
-use crate::report::ReportKind;
+use crate::report::{ReportKind, SubdueFailure};
 
 /// The `tutorial` part of a mission file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -84,6 +84,8 @@ pub enum Trigger {
     /// A unit reported an enemy contact.
     Contact,
     ObjectiveSecured,
+    /// A squad reported how a takedown went: subdued, or loud (M7).
+    Takedown,
 }
 
 /// Something that happened, as the player knows it.
@@ -232,6 +234,11 @@ fn triggers_of(entry: &RadioEntry) -> Vec<Trigger> {
             ReportKind::RouteComplete => vec![Trigger::RouteComplete],
             ReportKind::Contact { .. } => vec![Trigger::Contact],
             ReportKind::ObjectiveSecured { .. } => vec![Trigger::ObjectiveSecured],
+            ReportKind::Subdued { .. }
+            | ReportKind::SubdueFailed {
+                reason: SubdueFailure::Loud,
+                ..
+            } => vec![Trigger::Takedown],
             _ => Vec::new(),
         },
     }
@@ -315,6 +322,24 @@ mod tests {
         t.observe(Event::Continue);
         assert!(t.is_done());
         assert_eq!(t.view().step, None);
+    }
+
+    #[test]
+    fn only_a_decided_takedown_counts_as_one() {
+        let mut t = tutorial(vec![
+            step("go", Trigger::Takedown),
+            step("after", Trigger::Continue),
+        ]);
+        t.observe(Event::Radio(&report(ReportKind::SubdueFailed {
+            contact: 1,
+            reason: SubdueFailure::NoContact,
+        })));
+        assert_eq!(text(&t), Some("go"), "too far off: try again");
+        t.observe(Event::Radio(&report(ReportKind::Subdued {
+            contact: 1,
+            detained: 2,
+        })));
+        assert_eq!(text(&t), Some("after"));
     }
 
     #[test]

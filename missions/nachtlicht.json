@@ -423,5 +423,8 @@
         }
       ]
     }
-  ]
+  ],
+  "subdue": {
+    "rules": "silent_only"
+  }
 }

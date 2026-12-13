@@ -27,8 +27,13 @@
   const order = $derived(
     target === "route" || target === "fallback" ? undefined : sp?.on_codeword.find((o) => o.codeword === target),
   );
+  // A plan never holds a takedown (contacts only exist once the mission runs).
   const kind = $derived<Kind>(
-    !order ? "none" : order.action.type === "set_route" ? "advance" : order.action.type,
+    !order || order.action.type === "subdue"
+      ? "none"
+      : order.action.type === "set_route"
+        ? "advance"
+        : order.action.type,
   );
   /** The point list being edited, if any. */
   const points = $derived<Waypoint[] | null>(

@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## Projekt
-**Fog of Command.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur.
+**Fog of Command.** Singleplayer-Taktikspiel. Der Spieler plant Einsätze einer **fiktiven** Spezialeinheit und führt sie per Funk. Er steuert nie selbst eine Figur. Seit M8 gibt es eine Kampagne: Basis ausbauen, Einheiten kaufen, Einsätze aus dem Seed.
 Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit lesen.
 
 ## Stack
@@ -9,19 +9,20 @@ Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit le
 - Backend und Simulation: **Rust**
 - Frontend: **Svelte + TypeScript**
 - Karte: SVG
-- Missionen: JSON-Dateien in `missions/`, im Spiel registriert in `src-tauri/src/lib.rs` (`MISSIONS`)
-- Spielstand: nur Einstellungen und Fortschritt, `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`)
+- Missionen: JSON-Dateien in `missions/`, im Spiel registriert in `src-tauri/src/lib.rs` (`MISSIONS`). Kampagnen-Einsätze erzeugt `crates/sim/src/operation.rs` als `Mission`-Daten.
+- Spielstand: Einstellungen, Fortschritt und die laufende Kampagne, `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`)
 
 ## Struktur
 ```
 crates/sim/     reine Simulation, ohne Tauri- oder UI-Abhängigkeit
+                (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs)
 src-tauri/      Commands und Events, nur dünne Brücke
 src/            Svelte-UI
 missions/       Missionsdaten
 ```
 
 ## Architekturregeln
-1. **Wahrheit und Lagebild sind getrennt.** `WorldState` (was wirklich passiert) verlässt nie das Backend. Das Frontend bekommt nur `PlayerPicture` (was gemeldet wurde). Einzige Ausnahme: nach Missionsende bekommt das Frontend die Nachbesprechung (`Debrief`), die Wahrheit und Lagebild vergleicht. Nie vorher.
+1. **Wahrheit und Lagebild sind getrennt.** `WorldState` (was wirklich passiert) verlässt nie das Backend. Das Frontend bekommt nur `PlayerPicture` (was gemeldet wurde). Einzige Ausnahme: nach Missionsende bekommt das Frontend die Nachbesprechung (`Debrief`), die Wahrheit und Lagebild vergleicht. Nie vorher. Kampagne genauso: `Campaign` (mit wahrer Stärke der Posten) bleibt im Backend, die UI bekommt `CampaignView`.
 2. **Deterministisch:** fester Tick, Zufall nur über einen RNG mit Seed. Gleicher Seed und gleiche Befehle ergeben denselben Verlauf.
 3. Die UI enthält keine Spiellogik.
 4. Missionen sind Daten. Eine neue Mission braucht keinen neuen Code.
@@ -41,6 +42,9 @@ npm run check                              # svelte-check, Warnungen zählen als
 npm run tauri dev                          # Fenster mit Hauptmenü; Seed pro Lauf neu, FOG_SEED=7 legt den ersten Lauf fest, FOG_MISSION=<pfad.json> springt direkt in eine Mission
 cargo test -p sim --test balance -- --ignored show   # Funkprotokoll des Balance-Bots, SEED=<n>
 cargo test -p sim --test training          # Training "Dry Run" läuft über 25 Seeds bis zum letzten Schritt
+scripts/install-launcher.sh                # Release bauen und Startmenü-Eintrag (Linux) anlegen/aktualisieren
+cargo run -p sim --example campaign -- 42  # Kampagnen-Region eines Seeds als ASCII (--json: CampaignView)
+cargo test -p sim --test operations -- --ignored --nocapture   # Siegquote des Bots je Poststärke
 ```
 Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.

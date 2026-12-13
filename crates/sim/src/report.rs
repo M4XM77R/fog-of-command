@@ -107,6 +107,8 @@ impl ReportKind {
                 | ReportKind::ObjectiveSecured { .. }
                 | ReportKind::ObjectiveNotFound { .. }
                 | ReportKind::TakingCover { .. }
+                | ReportKind::Subdued { .. }
+                | ReportKind::SubdueFailed { .. }
         )
     }
 
@@ -133,6 +135,22 @@ pub enum SecureFailure {
     NotInPosition,
     /// After an alarm, one squad alone cannot do it.
     Outnumbered,
+}
+
+/// Why a takedown did not work (M7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubdueFailure {
+    /// The group is not where the squad looks, or already down.
+    NoContact,
+    /// The group is there, but further off than the takedown range.
+    TooFar,
+    /// Not in this mission's rules, or the unit is no squad.
+    NotAllowed,
+    /// It turned loud: the group got away and the alarm is up.
+    Loud,
+    /// Still tying up the last group.
+    Busy,
 }
 
 /// JSON form (shared with the UI): `{"type": "<name>", "data": ...}` with the
@@ -197,6 +215,20 @@ pub enum ReportKind {
     SecureFailed {
         building: String,
         reason: SecureFailure,
+    },
+    /// Takedown done: the squad says how many it holds. Under stress it may
+    /// have miscounted (M7).
+    Subdued {
+        contact: u32,
+        detained: u32,
+    },
+    SubdueFailed {
+        contact: u32,
+        reason: SubdueFailure,
+    },
+    /// The detained group is tied up: the squad can move again.
+    DetaineesSecured {
+        contact: u32,
     },
     DroneLaunched,
     /// Flight time runs out: the drone flies back to base on its own.
@@ -288,6 +320,15 @@ impl fmt::Display for Report {
             }
             ReportKind::SecureFailed { building, reason } => {
                 write!(f, "CANNOT SECURE {building}: {reason:?}")
+            }
+            ReportKind::Subdued { contact, detained } => {
+                write!(f, "C{contact} SUBDUED, {detained} detained")
+            }
+            ReportKind::SubdueFailed { contact, reason } => {
+                write!(f, "CANNOT SUBDUE C{contact}: {reason:?}")
+            }
+            ReportKind::DetaineesSecured { contact } => {
+                write!(f, "DETAINEES OF C{contact} SECURED")
             }
             ReportKind::DroneLaunched => write!(f, "DRONE LAUNCHED"),
             ReportKind::DroneReturning => write!(f, "DRONE RETURNING"),

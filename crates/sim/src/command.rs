@@ -29,7 +29,7 @@ impl Codeword {
 /// What a unit is told to do.
 ///
 /// JSON form: `{"type": "halt"}`, `{"type": "set_route", "data": [waypoints]}`,
-/// `{"type": "secure", "data": "Barn"}`.
+/// `{"type": "secure", "data": "Barn"}`, `{"type": "subdue", "data": 3}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Action {
@@ -42,6 +42,9 @@ pub enum Action {
     /// Go into the named building and look for the objective. Squads only,
     /// and only when they stand at the building.
     Secure(String),
+    /// Overpower and detain the enemy group with this contact number (`C3` is 3).
+    /// Squads only, the group must be close (M7).
+    Subdue(u32),
     /// Report position and state (a sitrep). Costs airtime both ways.
     Report,
 }
@@ -54,6 +57,7 @@ pub enum ActionKind {
     Resume,
     SetRoute,
     Secure,
+    Subdue,
     Report,
 }
 
@@ -64,6 +68,7 @@ impl Action {
             Action::Resume => ActionKind::Resume,
             Action::SetRoute(_) => ActionKind::SetRoute,
             Action::Secure(_) => ActionKind::Secure,
+            Action::Subdue(_) => ActionKind::Subdue,
             Action::Report => ActionKind::Report,
         }
     }

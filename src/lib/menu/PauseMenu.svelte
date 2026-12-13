@@ -39,7 +39,7 @@
       <Controls />
       <button onclick={() => (showControls = false)}>{t("nav.back")}</button>
     {:else if confirmLeave}
-      <p>{t("pause.leave_question")}</p>
+      <p>{game.isOperation ? t("pause.leave_operation") : t("pause.leave_question")}</p>
       <div class="row">
         <button class="danger" onclick={() => game.toMenu()}>{t("pause.leave_yes")}</button>
         <button onclick={() => (confirmLeave = false)}>{t("pause.leave_no")}</button>
@@ -51,7 +51,9 @@
       {#if running}
         <button onclick={abort} title={t("pause.abort_note")}>{t("pause.abort")}</button>
       {/if}
-      <button onclick={() => game.restart(true)}>{t("pause.restart")}</button>
+      {#if !game.isOperation}
+        <button onclick={() => game.restart(true)}>{t("pause.restart")}</button>
+      {/if}
       <button onclick={() => (confirmLeave = true)}>{t("pause.leave")}</button>
     {/if}
   </div>

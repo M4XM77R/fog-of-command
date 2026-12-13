@@ -2,7 +2,12 @@
 // before the mission and which menu screen is open. Holds no game rules: the
 // backend checks every plan and runs the training.
 import {
+  buildFacility,
   closeMission,
+  getCampaign,
+  launchOperation,
+  newCampaign,
+  recruitUnit,
   getProgress,
   getSettings,
   getView,
@@ -24,6 +29,10 @@ import { setMissionKey } from "./i18n";
 import { configure, play, wake } from "./sound";
 import type {
   Briefing,
+  CampaignError,
+  CampaignView,
+  Facility,
+  UnitClass,
   Command,
   Debrief,
   MissionEntry,
@@ -42,7 +51,10 @@ import type {
 export const SPEEDS = [1, 2, 4];
 
 /** The screens outside a mission. `mission` is the mission with its six phases. */
-export type Screen = "title" | "intro" | "operations" | "settings" | "controls" | "mission";
+export type Screen = "title" | "intro" | "operations" | "settings" | "controls" | "base" | "mission";
+
+/** Id of a generated campaign operation (as the backend names it). */
+export const OPERATION = "operation";
 
 class Game {
   ready = $state(false);
@@ -73,6 +85,15 @@ class Game {
   radioLog = $state<RadioEntry[]>([]);
   debrief = $state<Debrief | null>(null);
   tutorial = $state<TutorialView | null>(null);
+  /** The running campaign (M8), or `null`. */
+  campaign = $state<CampaignView | null>(null);
+  /** Last refusal on the base screen. */
+  campaignError = $state<CampaignError | null>(null);
+
+  /** The open mission is a campaign operation. */
+  get isOperation(): boolean {
+    return this.missionId === OPERATION;
+  }
 
   get muted(): boolean {
     return !(this.settings?.sound ?? true);
@@ -98,12 +119,14 @@ class Game {
         void this.refresh().then(() => this.loadProgress());
       }
     });
-    const [settings, progress, missions, view] = await Promise.all([
+    const [settings, progress, missions, view, campaign] = await Promise.all([
       getSettings(),
       getProgress(),
       listMissions(),
       getView(),
+      getCampaign(),
     ]);
+    this.campaign = campaign;
     this.settings = settings;
     configure(settings.sound, settings.volume);
     this.progress = progress;
@@ -190,8 +213,9 @@ class Game {
     if (this.error === null) this.screen = "mission";
   }
 
-  /** Leaves the mission for the main menu. */
+  /** Leaves the mission for the main menu (an operation: for the base). */
   async toMenu(): Promise<void> {
+    const toBase = this.isOperation;
     this.menuOpen = false;
     this.helpOpen = false;
     await closeMission();
@@ -203,7 +227,63 @@ class Game {
     this.error = null;
     setMissionKey(null);
     await this.loadProgress();
-    this.screen = "title";
+    if (toBase) {
+      this.campaign = await getCampaign();
+      this.screen = "base";
+    } else {
+      this.screen = "title";
+    }
+  }
+
+  // ---- Campaign (M8) ----
+
+  private async campaignCall(call: () => Promise<CampaignView>): Promise<boolean> {
+    try {
+      this.campaign = await call();
+      this.campaignError = null;
+      return true;
+    } catch (e) {
+      const bridge = e as { type?: string; error?: CampaignError };
+      if (bridge?.type === "campaign" && bridge.error) this.campaignError = bridge.error;
+      else this.error = typeof e === "string" ? e : JSON.stringify(e);
+      return false;
+    }
+  }
+
+  /** The base screen, with a fresh copy of the campaign. */
+  async openBase(): Promise<void> {
+    this.campaign = await getCampaign();
+    this.campaignError = null;
+    this.error = null;
+    this.screen = "base";
+  }
+
+  async newCampaign(): Promise<void> {
+    if (await this.campaignCall(newCampaign)) this.screen = "base";
+  }
+
+  async build(facility: Facility): Promise<boolean> {
+    return this.campaignCall(() => buildFacility(facility));
+  }
+
+  async recruit(unitClass: UnitClass): Promise<boolean> {
+    return this.campaignCall(() => recruitUnit(unitClass));
+  }
+
+  /** Generates the operation and opens its briefing. */
+  async launch(outpost: number, units: string[]): Promise<void> {
+    this.menuOpen = false;
+    this.helpOpen = false;
+    try {
+      this.apply(await launchOperation(outpost, units));
+      this.campaignError = null;
+      this.error = null;
+      this.screen = "mission";
+    } catch (e) {
+      const bridge = e as { type?: string; error?: CampaignError };
+      if (bridge?.type === "campaign" && bridge.error) this.campaignError = bridge.error;
+      else this.error = typeof e === "string" ? e : JSON.stringify(e);
+    }
   }
 
   /** Goes to another phase before the mission, sending the plan draft along. */

@@ -2,7 +2,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  CampaignView,
   Command,
+  Facility,
+  UnitClass,
   MissionEntry,
   Phase,
   Plan,
@@ -62,3 +65,22 @@ export const replayFrame = (tick: Tick): Promise<ReplayFrame> => invoke<ReplayFr
 
 export const onUpdate = (handler: (update: Update) => void): Promise<UnlistenFn> =>
   listen<Update>("sim://update", (event) => handler(event.payload));
+
+// ---- Campaign (M8) ----
+
+/** The running campaign, or `null`. */
+export const getCampaign = (): Promise<CampaignView | null> => invoke<CampaignView | null>("get_campaign");
+
+/** A new campaign in a new region; replaces a running one. */
+export const newCampaign = (): Promise<CampaignView> => invoke<CampaignView>("new_campaign");
+
+/** Rejects with `{ type: "campaign", error: CampaignError }`. */
+export const buildFacility = (facility: Facility): Promise<CampaignView> =>
+  invoke<CampaignView>("build_facility", { facility });
+
+export const recruitUnit = (unitClass: UnitClass): Promise<CampaignView> =>
+  invoke<CampaignView>("recruit_unit", { class: unitClass });
+
+/** Generates the operation and opens it at its briefing. */
+export const launchOperation = (outpost: number, units: string[]): Promise<View> =>
+  invoke<View>("launch_operation", { outpost, units });

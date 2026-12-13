@@ -7,18 +7,21 @@ use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::RngCore;
 
 use crate::command::{Action, Codeword, CodewordOrder};
+use crate::debrief::{Takedown, TakedownResult};
 use crate::geom::{Pos, Tick, Waypoint, segments_cross};
 use crate::intel::Reliability;
-use crate::mission::{BuildingSpec, EnemySpec, Mission, StressSpec};
+use crate::mission::{BuildingSpec, EnemySpec, Mission, StressSpec, SubdueRules, SubdueSpec};
 use crate::picture::UnitKind;
 use crate::plan::{ContactRule, Pace, Plan, SquadPlan};
-use crate::report::{ReportKind, SecureFailure, Tone};
+use crate::report::{ReportKind, SecureFailure, SubdueFailure, Tone};
 
 /// Reports caused by one step, by unit index.
 pub(crate) type Outbox = Vec<(usize, ReportKind)>;
 
 /// A drone heads home when its flight time drops to the time it needs plus this.
 const DRONE_RESERVE: Tick = Tick::from_secs(10);
+/// A squad closing in for a takedown stops this close to the group (mm).
+const CLOSE_IN: i64 = 5_000;
 
 /// Stress is kept in thousandths of a point: 0 to 100 points.
 pub(crate) const STRESS_MAX: u32 = 100_000;
@@ -71,6 +74,25 @@ pub(crate) struct WorldState {
     stress: Option<StressSpec>,
     search_time: Tick,
     alarm_detect_bonus_pct: i64,
+    /// How takedowns work here. `None`: squads cannot subdue.
+    subdue: Option<SubdueSpec>,
+    /// Enemies who slipped away from a takedown: when and where they raise the alarm.
+    escapes: Vec<(Tick, Pos)>,
+    /// Every takedown attempt, for the debrief.
+    pub takedowns: Vec<Takedown>,
+}
+
+/// A squad busy with a takedown (M7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Subduing {
+    /// Closing in on the group. Decided at `until`.
+    Approach {
+        enemy: usize,
+        contact: u32,
+        until: Tick,
+    },
+    /// Tying up the detained group until `until`.
+    Detain { contact: u32, until: Tick },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +120,12 @@ pub(crate) struct Enemy {
     speed: i64,
     /// After an alarm: searching around a spot until a tick.
     pub search: Option<Search>,
+    /// Subdued by a squad: out of the game, left tied up where it was taken.
+    pub detained: bool,
+    /// How many of the group slipped away during the takedown.
+    pub escaped: u32,
+    /// Another enemy group came by and found it detained (alarm raised).
+    pub(crate) found: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +179,7 @@ pub(crate) struct Unit {
     anchor: Waypoint,
     /// Building being secured and when it is done.
     securing: Option<(usize, Tick)>,
+    pub subduing: Option<Subduing>,
     pub escorting: bool,
     pub compromised: bool,
     inside_no_go: Vec<bool>,
@@ -162,7 +191,11 @@ pub(crate) struct Unit {
     /// In thousandths of a point (see `STRESS_MAX`). Squads only.
     pub stress: u32,
     /// Percent of every stress gain the squad takes (experience).
-    stress_factor: u32,
+    pub(crate) stress_factor: u32,
+    /// Percent of the enemy's detection range at which this squad is noticed.
+    signature: i64,
+    /// Extra chance for a silent takedown, in percent.
+    subdue_bonus: i64,
     pub trust: u32,
     /// Last immediate order carried out, for spotting countermands.
     last_order: Option<(Tick, Action)>,
@@ -207,6 +240,7 @@ impl WorldState {
                 pos,
             },
             securing: None,
+            subduing: None,
             escorting: false,
             compromised: false,
             inside_no_go: no_go
@@ -219,6 +253,8 @@ impl WorldState {
             base: pos,
             stress: 0,
             stress_factor: 100,
+            signature: 100,
+            subdue_bonus: 0,
             trust: TRUST_START,
             last_order: None,
             doubt: None,
@@ -246,6 +282,8 @@ impl WorldState {
             unit.waiting = p.on_codeword.clone();
             unit.anchor.name = "Start".into();
             unit.stress_factor = spec.stress_factor_pct;
+            unit.signature = i64::from(spec.signature_pct);
+            unit.subdue_bonus = spec.subdue_bonus_pct;
             units.push(unit);
         }
         if let Some(d) = mission
@@ -307,6 +345,9 @@ impl WorldState {
             stress: mission.stress.clone(),
             search_time: Tick::from_secs(mission.alarm_search_s),
             alarm_detect_bonus_pct: mission.alarm_detect_bonus_pct.max(0),
+            subdue: mission.subdue.clone(),
+            escapes: Vec::new(),
+            takedowns: Vec::new(),
         }
     }
 
@@ -346,7 +387,7 @@ impl WorldState {
         let searcher = self
             .enemies
             .iter_mut()
-            .filter(|e| e.speed > 0)
+            .filter(|e| e.speed > 0 && !e.detained)
             .min_by_key(|e| e.pos.distance_to(pos));
         if let Some(enemy) = searcher {
             enemy.search = Some(Search {
@@ -387,7 +428,10 @@ impl WorldState {
             let long_cut_off = unit
                 .cut_off_since
                 .is_some_and(|since| now.0 >= since.0 + Tick::from_secs(spec.cut_off_after_s).0);
-            let threatened = self.enemies.iter().any(|e| e.pos.distance_to(pos) <= near);
+            let threatened = self
+                .enemies
+                .iter()
+                .any(|e| !e.detained && e.pos.distance_to(pos) <= near);
             let mut gain = 0;
             if threatened {
                 gain += spec.near_per_s * POINT / Tick::PER_SECOND as u32;
@@ -429,7 +473,7 @@ impl WorldState {
             let unit = &self.units[unit];
             return vec![ReportKind::Sitrep {
                 pos: unit.pos,
-                moving: unit.is_moving() && unit.securing.is_none(),
+                moving: unit.is_moving() && unit.is_free(),
                 escorting: unit.escorting,
             }];
         }
@@ -520,6 +564,7 @@ impl WorldState {
                 };
                 unit.waiting.clear();
                 unit.securing = None;
+                unit.subduing = None;
                 unit.halted = false;
                 unit.route = route;
                 unit.next = 0;
@@ -539,8 +584,38 @@ impl WorldState {
             _ => None,
         };
         let building_pos = building.map(|b| self.buildings[b].pos());
+        let target = match &action {
+            Action::Subdue(contact) => self.subdue_target(i, *contact),
+            _ => Err(SubdueFailure::NotAllowed),
+        };
+        let approach = self
+            .subdue
+            .as_ref()
+            .map_or(Tick(0), |s| Tick::from_secs(s.approach_s));
         let unit = &mut self.units[i];
         match (unit.kind, action) {
+            (UnitKind::Squad, Action::Subdue(contact)) => match target {
+                _ if matches!(unit.subduing, Some(Subduing::Detain { .. })) => {
+                    vec![ReportKind::SubdueFailed {
+                        contact,
+                        reason: SubdueFailure::Busy,
+                    }]
+                }
+                Ok(enemy) => {
+                    unit.securing = None;
+                    unit.subduing = Some(Subduing::Approach {
+                        enemy,
+                        contact,
+                        until: Tick(now.0 + approach.0),
+                    });
+                    Vec::new()
+                }
+                Err(reason) => vec![ReportKind::SubdueFailed { contact, reason }],
+            },
+            (_, Action::Subdue(contact)) => vec![ReportKind::SubdueFailed {
+                contact,
+                reason: SubdueFailure::NotAllowed,
+            }],
             (UnitKind::Post, Action::Secure(name)) | (UnitKind::Drone, Action::Secure(name)) => {
                 vec![ReportKind::SecureFailed {
                     building: name,
@@ -551,6 +626,7 @@ impl WorldState {
             (_, Action::Halt) => {
                 unit.halted = true;
                 unit.securing = None;
+                unit.call_off_approach();
                 Vec::new()
             }
             (_, Action::Resume) => {
@@ -575,10 +651,12 @@ impl WorldState {
                 unit.route = route;
                 unit.next = 0;
                 unit.securing = None;
+                unit.call_off_approach();
                 Vec::new()
             }
             (UnitKind::Squad, Action::Secure(name)) => match building.zip(building_pos) {
                 Some((b, pos)) if unit.pos.distance_to(pos) <= secure_range => {
+                    unit.call_off_approach();
                     unit.securing = Some((b, Tick(now.0 + secure_time.0)));
                     Vec::new()
                 }
@@ -598,13 +676,24 @@ impl WorldState {
             match unit.kind {
                 UnitKind::Post => {}
                 UnitKind::Squad => {
-                    if unit.securing.is_some() || !unit.is_moving() {
-                        continue;
-                    }
                     let before = unit.pos;
-                    let step = unit.speed_this_tick(rng);
-                    for r in unit.step(step) {
-                        out.push((i, r));
+                    if let Some(Subduing::Approach { enemy, .. }) = unit.subduing {
+                        // Closing in: straight at the group, which the squad can see.
+                        let target = self.enemies[enemy].pos;
+                        let gap = unit.pos.distance_to(target) - CLOSE_IN;
+                        if gap <= 0 {
+                            continue;
+                        }
+                        let step = unit.speed_this_tick(rng).min(gap);
+                        unit.pos = unit.pos.step_towards(target, step).0;
+                    } else {
+                        if !unit.is_free() || !unit.is_moving() {
+                            continue;
+                        }
+                        let step = unit.speed_this_tick(rng);
+                        for r in unit.step(step) {
+                            out.push((i, r));
+                        }
                     }
                     for (name, a, b) in &self.phase_lines {
                         if segments_cross(before, unit.pos, *a, *b) {
@@ -700,6 +789,13 @@ impl WorldState {
             }
             let mut new_contacts = Vec::new();
             for (enemy, slot) in enemies.iter().zip(unit.sightings.iter_mut()) {
+                if enemy.detained {
+                    // Out of the game: no more reports, and no "lost" either.
+                    if let Some(s) = slot {
+                        s.visible = false;
+                    }
+                    continue;
+                }
                 let distance = unit.pos.distance_to(enemy.pos);
                 let in_sight = distance <= unit.spot_range;
                 let reliability =
@@ -767,7 +863,7 @@ impl WorldState {
                     new_contacts.push(label);
                 }
             }
-            let busy = aborting || unit.escorting || unit.securing.is_some();
+            let busy = aborting || unit.escorting || !unit.is_free();
             if unit.kind == UnitKind::Squad {
                 for label in new_contacts {
                     stress_unit(unit, stress_model, contact_stress);
@@ -837,9 +933,17 @@ impl WorldState {
             let range = match unit.pace {
                 Pace::Quiet => base / 2,
                 Pace::Fast => base,
-            };
+            } * unit.signature
+                / 100;
             let pos = unit.pos;
-            let seen = self.enemies.iter().any(|e| e.pos.distance_to(pos) <= range);
+            // The group a squad is closing in on: the takedown roll decides.
+            let target = match unit.subduing {
+                Some(Subduing::Approach { enemy, .. }) => Some(enemy),
+                _ => None,
+            };
+            let seen = self.enemies.iter().enumerate().any(|(e, enemy)| {
+                !enemy.detained && target != Some(e) && enemy.pos.distance_to(pos) <= range
+            });
             if !seen {
                 continue;
             }
@@ -908,6 +1012,221 @@ impl WorldState {
                 ReportKind::ObjectiveNotFound { building: name }
             };
             out.push((i, report));
+        }
+        out
+    }
+
+    /// The enemy group behind a contact number, if the squad can take it on:
+    /// the mission allows takedowns and the group is within range.
+    fn subdue_target(&self, unit: usize, contact: u32) -> Result<usize, SubdueFailure> {
+        let Some(spec) = &self.subdue else {
+            return Err(SubdueFailure::NotAllowed);
+        };
+        let pos = self.units[unit].pos;
+        self.units
+            .iter()
+            .find_map(|u| {
+                u.sightings
+                    .iter()
+                    .position(|s| s.is_some_and(|s| s.label == contact))
+            })
+            .filter(|&e| !self.enemies[e].detained)
+            .ok_or(SubdueFailure::NoContact)
+            .and_then(|e| {
+                if self.enemies[e].pos.distance_to(pos) <= spec.range_m * 1000 {
+                    Ok(e)
+                } else {
+                    Err(SubdueFailure::TooFar)
+                }
+            })
+    }
+
+    /// Chance in percent that a takedown by this squad on this group stays silent.
+    pub(crate) fn subdue_chance(&self, spec: &SubdueSpec, unit: usize, enemy: usize) -> i64 {
+        let u = &self.units[unit];
+        let target = &self.enemies[enemy];
+        let support = self
+            .units
+            .iter()
+            .enumerate()
+            .filter(|&(j, other)| {
+                j != unit
+                    && other.kind == UnitKind::Squad
+                    && other.pos.distance_to(target.pos) <= spec.range_m * 1000
+            })
+            .count() as i64;
+        let mut chance = spec.chance_pct
+            - spec.per_extra_enemy_pct * (i64::from(target.strength) - 1)
+            + spec.support_pct * support
+            // Experience: a squad that takes 70 % of the stress gets +15.
+            + (100 - i64::from(u.stress_factor)) / 2
+            + u.subdue_bonus;
+        if u.pace == Pace::Quiet {
+            chance += spec.quiet_bonus_pct;
+        }
+        chance -= match tone_of(u.stress) {
+            Tone::Calm => 0,
+            Tone::Tense => spec.tense_malus_pct,
+            Tone::Shaken => spec.shaken_malus_pct,
+        };
+        chance.clamp(0, 100)
+    }
+
+    /// Decides takedowns whose approach is over, ends detaining, and raises the
+    /// alarm for escaped enemies and for detained groups another group comes across.
+    pub fn resolve_subdue(&mut self, now: Tick, rng: &mut ChaCha8Rng) -> Outbox {
+        let mut out = Outbox::new();
+        let Some(spec) = self.subdue.clone() else {
+            return out;
+        };
+        for i in 0..self.units.len() {
+            match self.units[i].subduing {
+                Some(Subduing::Detain { contact, until }) if now >= until => {
+                    self.units[i].subduing = None;
+                    out.push((i, ReportKind::DetaineesSecured { contact }));
+                }
+                Some(Subduing::Approach {
+                    enemy,
+                    contact,
+                    until,
+                }) if now >= until => {
+                    self.units[i].subduing = None;
+                    let target = &self.enemies[enemy];
+                    let in_range = target.pos.distance_to(self.units[i].pos) <= spec.range_m * 1000;
+                    if target.detained || !in_range {
+                        out.push((
+                            i,
+                            ReportKind::SubdueFailed {
+                                contact,
+                                reason: SubdueFailure::NoContact,
+                            },
+                        ));
+                        continue;
+                    }
+                    let chance = self.subdue_chance(&spec, i, enemy);
+                    let silent = i64::from(rng.next_u32() % 100) < chance;
+                    out.extend(self.take_down(now, i, enemy, contact, silent, &spec, rng));
+                }
+                _ => {}
+            }
+        }
+        let due: Vec<Pos> = self
+            .escapes
+            .iter()
+            .filter(|(at, _)| *at <= now)
+            .map(|&(_, pos)| pos)
+            .collect();
+        self.escapes.retain(|(at, _)| *at > now);
+        for pos in due {
+            self.raise_alarm(now, pos);
+        }
+        let range = self.detect_range;
+        let found: Vec<usize> = (0..self.enemies.len())
+            .filter(|&e| {
+                let d = &self.enemies[e];
+                d.detained
+                    && !d.found
+                    && range > 0
+                    && self
+                        .enemies
+                        .iter()
+                        .any(|o| !o.detained && o.pos.distance_to(d.pos) <= range)
+            })
+            .collect();
+        for e in found {
+            self.enemies[e].found = true;
+            let pos = self.enemies[e].pos;
+            self.raise_alarm(now, pos);
+        }
+        out
+    }
+
+    /// The outcome of one takedown attempt.
+    #[allow(clippy::too_many_arguments)]
+    fn take_down(
+        &mut self,
+        now: Tick,
+        i: usize,
+        enemy: usize,
+        contact: u32,
+        silent: bool,
+        spec: &SubdueSpec,
+        rng: &mut ChaCha8Rng,
+    ) -> Vec<(usize, ReportKind)> {
+        let mut out = Vec::new();
+        let pos = self.enemies[enemy].pos;
+        let strength = self.enemies[enemy].strength;
+        let squad = self.units[i].callsign.clone();
+        if silent {
+            // Under stress the squad may miss one of the group: it reports them all.
+            let slip_pct = match tone_of(self.units[i].stress) {
+                Tone::Calm => 0,
+                Tone::Tense => spec.slip_tense_pct,
+                Tone::Shaken => spec.slip_shaken_pct,
+            };
+            let escaped = u32::from(strength >= 2 && rng.next_u32() % 100 < slip_pct);
+            if escaped > 0 {
+                let min = spec.escape_alarm_min_s;
+                let span = spec.escape_alarm_max_s.max(min) - min + 1;
+                let delay = Tick::from_secs(min + rng.next_u64() % span);
+                self.escapes.push((Tick(now.0 + delay.0), pos));
+            }
+            let target = &mut self.enemies[enemy];
+            target.detained = true;
+            target.escaped = escaped;
+            let unit = &mut self.units[i];
+            unit.pos = pos;
+            unit.subduing = Some(Subduing::Detain {
+                contact,
+                until: Tick(now.0 + Tick::from_secs(spec.detain_s).0),
+            });
+            self.takedowns.push(Takedown {
+                squad,
+                contact: format!("C{contact}"),
+                at: now,
+                result: TakedownResult::Silent {
+                    detained: strength - escaped,
+                    escaped,
+                    reported: strength,
+                },
+                violation: false,
+            });
+            out.push((
+                i,
+                ReportKind::Subdued {
+                    contact,
+                    detained: strength,
+                },
+            ));
+        } else {
+            let was_compromised = self.units[i].compromised;
+            let violation = spec.rules == SubdueRules::SilentOnly && !was_compromised;
+            if violation {
+                self.rule_violations += 1;
+            }
+            self.raise_alarm(now, pos);
+            self.stress(i, spec.failed_stress);
+            let unit = &mut self.units[i];
+            unit.halted = true;
+            out.push((
+                i,
+                ReportKind::SubdueFailed {
+                    contact,
+                    reason: SubdueFailure::Loud,
+                },
+            ));
+            if !was_compromised {
+                unit.compromised = true;
+                unit.last_spotted = Some(now);
+                out.push((i, ReportKind::Compromised));
+            }
+            self.takedowns.push(Takedown {
+                squad,
+                contact: format!("C{contact}"),
+                at: now,
+                result: TakedownResult::Loud,
+                violation,
+            });
         }
         out
     }
@@ -1009,10 +1328,16 @@ impl Enemy {
             next: 1,
             speed: spec.speed_mm_per_s.max(0) / Tick::PER_SECOND as i64,
             search: None,
+            detained: false,
+            escaped: 0,
+            found: false,
         }
     }
 
     fn advance(&mut self, now: Tick) {
+        if self.detained {
+            return;
+        }
         if let Some(search) = &mut self.search {
             if now >= search.until {
                 self.search = None;
@@ -1047,6 +1372,19 @@ impl Unit {
 
     pub fn is_moving(&self) -> bool {
         !self.halted && self.target().is_some()
+    }
+
+    /// Not tied up securing a building or with a takedown.
+    pub fn is_free(&self) -> bool {
+        self.securing.is_none() && self.subduing.is_none()
+    }
+
+    /// A new order before the squad closes in calls the takedown off.
+    /// Detaining cannot be called off.
+    fn call_off_approach(&mut self) {
+        if matches!(self.subduing, Some(Subduing::Approach { .. })) {
+            self.subduing = None;
+        }
     }
 
     /// Speed for this tick: base speed plus a random deviation in `-jitter..=jitter`.

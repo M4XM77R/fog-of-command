@@ -35,6 +35,10 @@ pub enum MarkerKind {
     TakingCover,
     Secured,
     NotFound,
+    /// A takedown went silent (as reported).
+    Subdued,
+    /// A takedown turned loud.
+    SubdueLoud,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

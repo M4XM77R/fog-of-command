@@ -1,11 +1,12 @@
 //! Settings and progress (M6), kept in one JSON file in the app's data folder.
-//! No save games: a mission always starts from the briefing.
+//! No save games for missions: a mission always starts from the briefing.
+//! The campaign (M8) is kept between operations.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use sim::Verdict;
+use sim::{Campaign, Verdict};
 
 /// File name inside the app data folder.
 pub const FILE: &str = "save.json";
@@ -32,7 +33,7 @@ impl Default for Settings {
             volume: 70,
             hints: true,
             start_speed: 1,
-            fullscreen: false,
+            fullscreen: true,
         }
     }
 }
@@ -88,6 +89,8 @@ impl Progress {
 pub struct SaveFile {
     pub settings: Settings,
     pub progress: Progress,
+    /// The running campaign (M8), if one was started.
+    pub campaign: Option<Campaign>,
 }
 
 /// The save file and where it lives. `path` is `None` when there is no data

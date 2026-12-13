@@ -15,6 +15,11 @@
       hint: game.progress?.training_done ? undefined : "menu.training_hint",
       act: () => void game.open("training"),
     },
+    {
+      key: "menu.campaign",
+      hint: game.campaign ? undefined : "menu.campaign_hint",
+      act: () => void (game.campaign ? game.openBase() : game.newCampaign()),
+    },
     { key: "menu.operations", act: () => game.show("operations") },
     { key: "menu.intro", act: () => game.show("intro") },
     { key: "menu.settings", act: () => game.show("settings") },

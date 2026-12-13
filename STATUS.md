@@ -1,15 +1,16 @@
 # STATUS.md
 
-Stand: 2026-12-05, Meilenstein **M6 gebaut**, Handtest steht aus. M1 `956635a`, M2 `b890533`, M3 `a75fba8`, M4 `584fb1c`, M5 `844d5cd`.
+Stand: 2026-12-13, Meilenstein **M8 gebaut** (Kampagne mit Basisbau), Handtest steht aus. Nichts committet: M7 (Takedown) und M8 liegen zusammen uncommittet im Arbeitsbaum. Letzter Commit: M6 `77e17d6`.
 
-- Spiel heißt jetzt „Fog of Command“. Start im Hauptmenü: Training, Operations, The story so far, Settings, Controls, Quit. Radar-Hintergrund, Tastatur (↑↓, Enter, M).
-- Erster Start: Intro (Lantern Ops Log, 4 Karten, Schreibmaschine, überspringbar). Danach jederzeit über „The story so far“.
-- Missionen sind in `src-tauri/src/lib.rs` (`MISSIONS`) registriert: `training` („Dry Run“) und `nightlight`. `FOG_MISSION` hängt eine eigene Mission an.
-- Training: eigene Mission mit festem Seed 7, ohne Zeitlimit, nicht verlierbar. 30 Tutorial-Schritte als Missionsdaten (`tutorial` in JSON, `crates/sim/src/tutorial.rs`). Auslöser nur aus dem, was der Spieler weiß (Phase, Pause, Tempo, Funkprotokoll). Bei Erklärschritten steht die Zeit. Überspringbar.
-- Story: Task Unit Lantern, Valdora, Dossier in Auftrag und Einsatzliste, Truppführer (Brandt, Lindqvist) mit Charakterzeile, Epilog und Konsequenzen in der Nachbesprechung.
-- Urteil in der Nachbesprechung: Commendation / Satisfactory / Under review / Inquiry (`Verdict` in `debrief.rs`).
-- Speicherstand `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`): Einstellungen (Ton, Lautstärke, Hinweise, Starttempo, Vollbild) und Fortschritt (Intro gesehen, Versuche, bestes Urteil). Kaputte Datei → Standardwerte.
-- Im Einsatz: Esc = Pausenmenü (Weiter, Steuerung, Einstellungen, ABORT, Neustart, Hauptmenü), F1/? = Hilfe, Hinweiszeile pro Phase (abschaltbar).
-- Fix: erneutes Sichern mit der Geisel an der Hand meldet jetzt „gesichert“ statt „nicht gefunden“.
-- Tests: 164 (sim 132 Unit + 6 Determinismus + 4 Nightlight + 3 Training + 1 Balance; Brücke 18). Clippy, Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
-- Nächster Schritt: Handtest durch Max, dann committen.
+- Hauptmenü → **Campaign**: erster Klick startet eine neue Kampagne (Seed aus der Uhr, `FOG_SEED=7` legt ihn fest), danach geht es zur Basis.
+- Basis-Screen: links Gebäude und Rekrutierung, Mitte Regionskarte (SVG, Außenposten anklickbar), rechts Akte des Postens, Truppauswahl, „Plan operation ▸“, Logbuch.
+- Sim: `catalog.rs` (6 Einheitenklassen, 8 Gebäude, Preise), `region.rs` (Gelände-Rauschen nur mit Ganzzahlen, Basis, 7 Posten), `operation.rs` (erzeugt eine komplette `Mission` mit 3 Varianten), `campaign.rs` (Stand, Kauf, Einsatz vorbereiten/beginnen/abrechnen, `CampaignView` ohne wahre Stärke).
+- Neue Missionsfelder: `text_params` (Platzhalter in Missionstexten), pro Trupp `class`, `signature_pct` (Lautstärke), `subdue_bonus_pct`.
+- Brücke: `get_campaign`, `new_campaign`, `build_facility`, `recruit_unit`, `launch_operation`. Spritkosten beim Start der Mission, Abrechnung genau einmal im Debrief. Kein Neustart bei Einsätzen. Kampagne steht in `save.json`.
+- Terminal: `cargo run -p sim --example campaign -- 42` zeigt die Region als ASCII.
+- Tests: sim 168 Unit + operations 3 (Bot gewinnt 11 von 12 schwachen Posten) + Brücke 19. Clippy, Format, `npm run check` sauber. Keine neuen Abhängigkeiten.
+- Handtest-Fix Subdue: Der Trupp rückt beim Heranpirschen jetzt an die Gruppe heran (bisher stand er still, Streifen liefen aus der Reichweite: „Nothing there“). Außer Reichweite gibt es die eigene Meldung `TooFar`. Beim Subdue-Befehl zeigt die Karte einen Reichweitenring um den Trupp und die geschätzte Entfernung zum Kontakt. Damit ist auch der Trainingstest bei Seed 5 grün.
+- Vollbild ist jetzt Standard (tauri.conf und Einstellungen).
+- Plan für M9 bis M14 (Feldzug mit Front, Gefechte, Nachschub, Veteranen, Luft/See, Wetter, Basisbau): https://claude.ai/artifact/3sFn2ktTSuC3Ua55KUgo1U, wartet auf Max.
+- Launcher: `scripts/install-launcher.sh` baut die Release-Version und legt „Fog of Command“ ins Startmenü (`--remove` entfernt es).
+- Nächster Schritt: Handtest durch Max, dann M7 und M8 committen.

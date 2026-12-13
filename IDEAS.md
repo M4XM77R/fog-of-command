@@ -21,8 +21,14 @@ Ideen außerhalb des aktuellen Meilensteins. Nicht bauen, nur sammeln.
 - Vertrauen sinkt auch bei Befehlen gegen das Briefing (aus M5 ausgelagert, bisher nur bei Widerruf).
 - Balance-Bot klüger machen (Drohne gezielt, Viper flexibel) und als Schwierigkeits-Messlatte nutzen.
 - Störungsrate nach dem Handtest feinjustieren (Bot sieht 20–70 verstümmelte und 5–34 verlorene Sprüche pro Lauf).
-- Kampagne: Missionen hintereinander mit Folgen (laut DESIGN.md nicht im ersten Release), weitere Operationen für Lantern.
 - Codewörter im Training üben lassen (Schritt erklärt sie nur).
 - Missionsfehler (z. B. kaputte FOG_MISSION) lesbar anzeigen statt als rohes JSON.
 - Tutorial-Hinweis „1–9: Einheit“ zeigt bei einem Trupp „1–1“, kosmetisch.
 - Epilog wird in der UI per Schlüsselname gewählt; später eventuell als Missionsdaten.
+- Kampagne: Einheiten können ausfallen oder Erfahrung sammeln (Veteranen nach erfolgreichen Einsätzen).
+- Kampagne: Gegner schlägt zurück (Angriff auf die Basis, Posten werden zurückerobert), Zeitdruck pro Tag.
+- Kampagne: Einsatzziele jenseits von „sichern und rausbringen“ (Sprengen, Aufklären, Konvoi abfangen) brauchen neue Sim-Regeln.
+- Kampagne: echtes Wasser und Fahrzeuge, die nur auf Straßen fahren; Hubschrauber als eigene Einheit statt Startpunkt.
+- Kampagne: Basis als eigene Karte mit Gebäude-Plätzen statt Liste.
+- Kampagne: mehrere Spielstände, Seed beim Start eingeben.
+- Regionskarte: Straßen und Flüsse, Posten-Typ beeinflusst die Gebäude stärker.

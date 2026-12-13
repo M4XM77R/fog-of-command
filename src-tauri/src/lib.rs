@@ -12,7 +12,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use sim::{Command, Mission, Plan, ReplayFrame, Tick};
+use sim::{
+    Campaign, CampaignError, CampaignView, Command, Facility, Mission, Operation, Plan,
+    ReplayFrame, Tick, UnitClass,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use session::{Phase, SPEEDS, Session, SessionError, View};
@@ -27,6 +30,8 @@ const MISSIONS: [(&str, &str); 2] = [
 const NIGHTLIGHT: &str = include_str!("../../missions/nachtlicht.json");
 /// Id of a mission loaded from `FOG_MISSION`.
 const CUSTOM: &str = "custom";
+/// Id of a generated campaign operation (M8).
+const OPERATION: &str = "operation";
 /// One tick of game time in real time (1:1).
 const TICK: Duration = Duration::from_millis(100);
 const UPDATE_EVENT: &str = "sim://update";
@@ -39,6 +44,8 @@ struct App {
     first_seed: Option<u64>,
     /// Mission from `FOG_MISSION`, listed after the others.
     custom: Option<Mission>,
+    /// The campaign operation that is open, until its result is settled.
+    operation: Option<Operation>,
 }
 
 /// Shared between the ticker thread and the Tauri commands.
@@ -74,6 +81,19 @@ enum BridgeError {
     Session {
         error: SessionError,
     },
+    /// No campaign started yet.
+    NoCampaign,
+    Campaign {
+        error: CampaignError,
+    },
+    /// Operations are played once: no restart, no second try of the same night.
+    NoRestart,
+}
+
+impl From<CampaignError> for BridgeError {
+    fn from(error: CampaignError) -> Self {
+        BridgeError::Campaign { error }
+    }
 }
 
 impl From<SessionError> for BridgeError {
@@ -94,6 +114,31 @@ impl App {
         Mission::from_json(json).map_err(|e| BridgeError::Invalid {
             message: e.to_string(),
         })
+    }
+
+    fn campaign(&mut self) -> Result<&mut Campaign, BridgeError> {
+        self.store
+            .data
+            .campaign
+            .as_mut()
+            .ok_or(BridgeError::NoCampaign)
+    }
+
+    /// Settles the open operation once its mission is over: pays out,
+    /// captures or reinforces the outpost. Called by the ticker.
+    fn settle_operation(&mut self) {
+        let Some(session) = self.session.as_ref().filter(|s| s.id() == OPERATION) else {
+            return;
+        };
+        let Some(outcome) = session.outcome() else {
+            return;
+        };
+        let verdict = session.verdict();
+        if let (Some(op), Some(campaign)) =
+            (self.operation.take(), self.store.data.campaign.as_mut())
+        {
+            campaign.finish(&op, &outcome, verdict);
+        }
     }
 
     fn session(&mut self) -> Result<&mut Session, BridgeError> {
@@ -142,13 +187,16 @@ fn open_mission(id: String, state: State<'_, Shared>) -> Result<View, BridgeErro
     let session = Session::new(&id, mission, seed);
     let view = session.view();
     app.session = Some(session);
+    app.operation = None;
     Ok(view)
 }
 
 /// Back to the main menu. The open mission is dropped.
 #[tauri::command]
 fn close_mission(state: State<'_, Shared>) {
-    lock(&state).session = None;
+    let mut app = lock(&state);
+    app.session = None;
+    app.operation = None;
 }
 
 #[tauri::command]
@@ -185,7 +233,16 @@ fn start_mission(plan: Plan, state: State<'_, Shared>) -> Result<View, BridgeErr
     session.start(plan, speed)?;
     let view = session.view();
     let id = session.id().to_owned();
-    app.store.data.progress.started(&id);
+    if id == OPERATION {
+        // Borrow the `App` behind the lock once, so that two of its fields can
+        // be borrowed separately (through the guard they count as one borrow).
+        let app = &mut *app;
+        if let (Some(op), Some(campaign)) = (&app.operation, app.store.data.campaign.as_mut()) {
+            campaign.begin(op);
+        }
+    } else {
+        app.store.data.progress.started(&id);
+    }
     app.save();
     Ok(view)
 }
@@ -195,6 +252,9 @@ fn start_mission(plan: Plan, state: State<'_, Shared>) -> Result<View, BridgeErr
 fn restart(same_seed: bool, state: State<'_, Shared>) -> Result<View, BridgeError> {
     let mut app = lock(&state);
     let session = app.session()?;
+    if session.id() == OPERATION {
+        return Err(BridgeError::NoRestart);
+    }
     let seed = if same_seed {
         session.seed()
     } else {
@@ -226,6 +286,69 @@ fn tutorial_skip(state: State<'_, Shared>) -> Result<View, BridgeError> {
     let session = app.session()?;
     session.tutorial_skip();
     Ok(session.view())
+}
+
+/// The running campaign as the base screen shows it, or `None`.
+#[tauri::command]
+fn get_campaign(state: State<'_, Shared>) -> Option<CampaignView> {
+    lock(&state)
+        .store
+        .data
+        .campaign
+        .as_ref()
+        .map(Campaign::view)
+}
+
+/// Starts a new campaign in a new region. A running one is replaced.
+#[tauri::command]
+fn new_campaign(state: State<'_, Shared>) -> CampaignView {
+    let mut app = lock(&state);
+    let seed = app.first_seed.take().unwrap_or_else(fresh_seed);
+    let campaign = Campaign::new(seed);
+    let view = campaign.view();
+    app.store.data.campaign = Some(campaign);
+    app.save();
+    view
+}
+
+#[tauri::command]
+fn build_facility(
+    facility: Facility,
+    state: State<'_, Shared>,
+) -> Result<CampaignView, BridgeError> {
+    let mut app = lock(&state);
+    let campaign = app.campaign()?;
+    campaign.build(facility)?;
+    let view = campaign.view();
+    app.save();
+    Ok(view)
+}
+
+#[tauri::command]
+fn recruit_unit(class: UnitClass, state: State<'_, Shared>) -> Result<CampaignView, BridgeError> {
+    let mut app = lock(&state);
+    let campaign = app.campaign()?;
+    campaign.recruit(class)?;
+    let view = campaign.view();
+    app.save();
+    Ok(view)
+}
+
+/// Generates the operation against an outpost with these units and opens it
+/// at its briefing. Fuel is paid when the mission starts.
+#[tauri::command]
+fn launch_operation(
+    outpost: u32,
+    units: Vec<String>,
+    state: State<'_, Shared>,
+) -> Result<View, BridgeError> {
+    let mut app = lock(&state);
+    let op = app.campaign()?.prepare(outpost, &units)?;
+    let session = Session::new(OPERATION, op.mission.clone(), op.seed);
+    let view = session.view();
+    app.session = Some(session);
+    app.operation = Some(op);
+    Ok(view)
 }
 
 #[tauri::command]
@@ -291,6 +414,7 @@ fn load_app(store: Store) -> Result<App, String> {
         store,
         first_seed,
         custom: None,
+        operation: None,
     };
     if let Ok(path) = std::env::var("FOG_MISSION") {
         let json = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -322,7 +446,11 @@ fn spawn_ticker(handle: AppHandle, shared: Shared) {
                 let ended = update.as_ref().is_some_and(|u| u.phase == Phase::Debrief);
                 if let Some(verdict) = session.verdict().filter(|_| ended) {
                     let (id, training) = (session.id().to_owned(), session.is_training());
-                    app.store.data.progress.finished(&id, verdict, training);
+                    if id == OPERATION {
+                        app.settle_operation();
+                    } else {
+                        app.store.data.progress.finished(&id, verdict, training);
+                    }
                     app.save();
                 }
                 update
@@ -366,6 +494,11 @@ pub fn run() {
             save_settings,
             get_progress,
             mark_intro_seen,
+            get_campaign,
+            new_campaign,
+            build_facility,
+            recruit_unit,
+            launch_operation,
             quit
         ])
         .run(tauri::generate_context!())
@@ -375,6 +508,53 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sim::Codeword;
+    use store::SaveFile;
+
+    #[test]
+    fn an_operation_is_paid_at_the_start_and_settled_once_at_the_end() {
+        let campaign = Campaign::new(3);
+        let id = campaign.region.outposts[0].id;
+        let squads: Vec<String> = campaign.roster.iter().map(|u| u.callsign.clone()).collect();
+        let op = campaign.prepare(id, &squads).unwrap();
+        let mut app = App {
+            session: Some(Session::new(OPERATION, op.mission.clone(), op.seed)),
+            store: Store {
+                path: None,
+                data: SaveFile {
+                    campaign: Some(campaign),
+                    ..SaveFile::default()
+                },
+            },
+            first_seed: None,
+            custom: None,
+            operation: Some(op.clone()),
+        };
+        let session = app.session.as_mut().unwrap();
+        let plan = session.view().plan;
+        session.plan(Phase::Briefing, plan.clone()).unwrap();
+        session.start(plan, 4).unwrap();
+        app.campaign().unwrap().begin(&op);
+        // Everyone back to the pickup: the operation ends as aborted.
+        let session = app.session.as_mut().unwrap();
+        session
+            .issue(Command::Codeword {
+                word: Codeword::Abort,
+            })
+            .unwrap();
+        while session.outcome().is_none() {
+            session.tick();
+        }
+        app.settle_operation();
+        app.settle_operation();
+        let c = app.store.data.campaign.as_ref().unwrap();
+        assert_eq!(
+            c.credits,
+            sim::START_CREDITS - op.sortie_cost + sim::STIPEND
+        );
+        assert_eq!(c.day, 2, "settled once");
+        assert!(app.operation.is_none());
+    }
 
     #[test]
     fn every_listed_mission_is_valid_and_its_next_mission_exists() {

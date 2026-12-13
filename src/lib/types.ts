@@ -18,13 +18,15 @@ export interface Waypoint {
 export type Codeword = "anchor" | "lantern" | "granite" | "heron" | "abort";
 export const PLANNABLE_CODEWORDS: Codeword[] = ["anchor", "lantern", "granite", "heron"];
 
-export type ActionKind = "halt" | "resume" | "set_route" | "secure" | "report";
+export type ActionKind = "halt" | "resume" | "set_route" | "secure" | "subdue" | "report";
 
 export type Action =
   | { type: "halt" }
   | { type: "resume" }
   | { type: "set_route"; data: Waypoint[] }
   | { type: "secure"; data: string }
+  /** Contact number: `C3` is 3. */
+  | { type: "subdue"; data: number }
   | { type: "report" };
 
 export type Command =
@@ -46,6 +48,14 @@ export type Pace = "quiet" | "fast";
 export type ContactRule = "hold" | "continue" | "evade";
 export type UnitKind = "squad" | "drone" | "post";
 export type SecureFailure = "not_in_position" | "outnumbered";
+export type SubdueFailure = "no_contact" | "too_far" | "not_allowed" | "loud" | "busy";
+
+/** The takedown the order bar is building: squad and (once picked) contact, for the map. */
+export interface SubdueAim {
+  unit: string;
+  contact: string | null;
+}
+export type SubdueRules = "silent_only" | "any";
 
 export type ReportKind =
   | { type: "acknowledged"; data: { action: ActionKind; on: Codeword | null } }
@@ -76,6 +86,9 @@ export type ReportKind =
   | { type: "objective_secured"; data: { building: string } }
   | { type: "objective_not_found"; data: { building: string } }
   | { type: "secure_failed"; data: { building: string; reason: SecureFailure } }
+  | { type: "subdued"; data: { contact: number; detained: number } }
+  | { type: "subdue_failed"; data: { contact: number; reason: SubdueFailure } }
+  | { type: "detainees_secured"; data: { contact: number } }
   | { type: "drone_launched" }
   | { type: "drone_returning" }
   | { type: "drone_landed" }
@@ -124,6 +137,8 @@ export interface ContactEntry {
   received: Tick;
   /** Tick the unit lost sight of it, if it did. */
   lost: Tick | null;
+  /** Tick a squad reported it subdued (M7). May be wrong. */
+  detained: Tick | null;
 }
 
 export interface Area {
@@ -144,6 +159,8 @@ export interface UnitBrief {
   start: Pos;
   /** Squads only: how they cope with stress. */
   experience: "veteran" | "regular" | "green" | null;
+  /** M8 operations: what the squad is. */
+  class: UnitClass | null;
 }
 
 export interface ObjectiveTip {
@@ -156,6 +173,8 @@ export interface ObjectiveTip {
 export interface Briefing {
   mission: string;
   text_key: string | null;
+  /** Values for the placeholders in the mission texts (generated operations). */
+  text_params: Record<string, string>;
   /** 0: no time limit. */
   time_limit: Tick;
   position_report_interval: Tick;
@@ -171,6 +190,8 @@ export interface Briefing {
   radio_net: boolean;
   /** Known places without radio contact. */
   dead_zones: Area[];
+  /** Takedowns allowed (M7). `range` in mm. */
+  subdue: { rules: SubdueRules; range: number } | null;
 }
 
 export type ReportedStatus =
@@ -178,6 +199,7 @@ export type ReportedStatus =
   | "halted"
   | "route_complete"
   | "securing"
+  | "subduing"
   | "returning"
   | "grounded"
   | "observing";
@@ -326,13 +348,32 @@ export interface Debrief {
   time_limit: Tick;
   gradings: Grading[];
   alarm_at: Tick | null;
-  enemies: { strength: number; start: Pos; pos: Pos; contacts: string[] }[];
+  enemies: {
+    strength: number;
+    start: Pos;
+    pos: Pos;
+    contacts: string[];
+    detained: boolean;
+    escaped: number;
+  }[];
   buildings: { name: string; pos: Pos; civilians: number; guards: number; objective: boolean }[];
   units: { callsign: string; pos: Pos; compromised: boolean }[];
   intel: { id: string; correct: boolean }[];
+  takedowns: Takedown[];
   /** How the night was set up. */
   variant: string | null;
   history: History;
+}
+
+/** One takedown as it really went (M7). */
+export interface Takedown {
+  squad: string;
+  contact: string;
+  at: Tick;
+  result:
+    | { type: "silent"; detained: number; escaped: number; reported: number }
+    | { type: "loud" };
+  violation: boolean;
 }
 
 export type MarkerKind =
@@ -344,7 +385,9 @@ export type MarkerKind =
   | "lost"
   | "taking_cover"
   | "secured"
-  | "not_found";
+  | "not_found"
+  | "subdued"
+  | "subdue_loud";
 
 export interface Marker {
   tick: Tick;
@@ -370,7 +413,7 @@ export interface ReplayFrame {
   log_len: number;
   truth: {
     units: { callsign: string; pos: Pos; compromised: boolean; stress: number; tone: Tone }[];
-    enemies: { pos: Pos; strength: number; searching: boolean }[];
+    enemies: { pos: Pos; strength: number; searching: boolean; detained: boolean }[];
     alarm: boolean;
   };
 }
@@ -433,7 +476,8 @@ export type Trigger =
   | { type: "waypoint_reached" }
   | { type: "route_complete" }
   | { type: "contact" }
-  | { type: "objective_secured" };
+  | { type: "objective_secured" }
+  | { type: "takedown" };
 
 export interface StepSpec {
   text: string;
@@ -481,3 +525,122 @@ export interface Progress {
   training_done: boolean;
   missions: Record<string, MissionRecord>;
 }
+
+// ---- Campaign (M8) ----
+
+export type UnitClass = "rifle" | "recon" | "armoured_car" | "tank" | "air_assault" | "boat";
+export type Facility =
+  | "command_post"
+  | "barracks"
+  | "motor_pool"
+  | "helipad"
+  | "harbour"
+  | "airstrip"
+  | "radar"
+  | "field_hospital";
+export type Terrain = "sea" | "coast" | "plains" | "forest" | "hills" | "mountains";
+export type OutpostKind = "camp" | "depot" | "radar_site" | "harbour" | "airfield" | "stronghold";
+export type ObjectiveKind = "rescue" | "seize" | "capture";
+export type OutpostStatus = "hostile" | "locked" | "captured";
+export type OperationResult = "success" | "aborted" | "failed";
+
+export interface Cell {
+  x: number;
+  y: number;
+}
+
+export interface UnitStats {
+  speed_mm_per_s: number;
+  jitter_mm_per_s: number;
+  spot_range_m: number;
+  stress_factor_pct: number;
+  signature_pct: number;
+  subdue_bonus_pct: number;
+}
+
+export interface FacilityView {
+  facility: Facility;
+  level: number;
+  max_level: number;
+  next_cost: number | null;
+}
+
+export interface RecruitView {
+  class: UnitClass;
+  cost: number;
+  sortie_cost: number;
+  requires: Facility;
+  requires_level: number;
+  unlocked: boolean;
+  stats: UnitStats;
+}
+
+export interface RosterUnit {
+  callsign: string;
+  class: UnitClass;
+}
+
+export interface OutpostView {
+  id: number;
+  name: string;
+  kind: OutpostKind;
+  objective: ObjectiveKind;
+  cell: Cell;
+  terrain: Terrain;
+  coastal: boolean;
+  threat_low: number;
+  threat_high: number;
+  reward: number;
+  status: OutpostStatus;
+  attempts: number;
+}
+
+export type LogEntry =
+  | { type: "founded"; day: number; region: string }
+  | { type: "built"; day: number; facility: Facility; level: number; cost: number }
+  | { type: "recruited"; day: number; callsign: string; class: UnitClass; cost: number }
+  | {
+      type: "operation";
+      day: number;
+      codename: string;
+      outpost: string;
+      result: OperationResult;
+      verdict: Verdict | null;
+      credits: number;
+      captured: boolean;
+      reinforced: boolean;
+    }
+  | { type: "won"; day: number };
+
+export interface CampaignView {
+  seed: number;
+  region: string;
+  day: number;
+  credits: number;
+  width: number;
+  height: number;
+  terrain: Terrain[];
+  base: Cell;
+  slots: number;
+  facilities: FacilityView[];
+  recruits: RecruitView[];
+  roster: RosterUnit[];
+  outposts: OutpostView[];
+  /** Newest first. */
+  log: LogEntry[];
+  captured: number;
+  stronghold_after: number;
+  won: boolean;
+}
+
+export type CampaignError =
+  | { type: "not_enough_credits"; needed: number; have: number }
+  | { type: "max_level" }
+  | { type: "requires"; facility: Facility; level: number }
+  | { type: "unknown_outpost" }
+  | { type: "captured" }
+  | { type: "locked"; needed: number }
+  | { type: "no_units" }
+  | { type: "too_many_units"; slots: number }
+  | { type: "unknown_unit"; callsign: string }
+  | { type: "needs_coast"; callsign: string };

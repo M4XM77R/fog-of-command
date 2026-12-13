@@ -67,14 +67,29 @@ Auftrag erfüllt, eigene Leute sicher, Zivilisten geschützt, Einsatzregeln eing
 | M4 | Planungsphase und eine komplette Mission | Von Auftrag bis Nachbesprechung spielbar |
 | M5 | Stress, Funkstörungen, Replay | Zwei Durchläufe fühlen sich verschieden an |
 | M6 | Hauptmenü, Tutorial-Mission, Story-Rahmen | Ein neuer Spieler startet das Spiel, lernt im Training alle Bedienelemente ohne Erklärung von außen und spielt danach "Nightlight" mit Story-Einbettung bis zum Epilog |
+| M7 | Gegner ausschalten (Takedown) | Trupps können Gruppen leise überwältigen (sie pirschen sich bis auf Reichweite heran, die Karte zeigt den Ring), laut gilt je nach Einsatzregel als Verstoß |
+| M8 | Kampagne mit Basisbau, Region und Einsätzen aus dem Seed | Neue Kampagne starten, Basis ausbauen, Einheiten kaufen, generierte Einsätze spielen, bis alle Außenposten genommen sind |
 
 ## Rahmen und Story (ab M6)
-Fiktives Bergland **Valdora**, elf Monate nach einem Waffenstillstand; Schmugglernetze füllen die Lücke. Der Spieler ist die neue Einsatzleitung ("Control") der **Task Unit Lantern**, einer kleinen Rettungseinheit unter internationalem Mandat. Truppführer: Sgt. Ida Brandt (Eagle, erfahren), Cpl. Theo Lindqvist (Viper, frisch). Ausbilder: Maj. Okoro, Rufname "Range". Ablauf: Intro → Training "Dry Run" (endet mit "This is real") → "Nightlight" → Epilog je Ergebnis. Story-Rahmen ohne Kampagne: Einsätze sind frei wählbar, nichts wird freigeschaltet. Ton: nüchtern, ohne Heldenpathos.
+Fiktives Bergland **Valdora**, elf Monate nach einem Waffenstillstand; Schmugglernetze füllen die Lücke. Der Spieler ist die neue Einsatzleitung ("Control") der **Task Unit Lantern**, einer kleinen Rettungseinheit unter internationalem Mandat. Truppführer: Sgt. Ida Brandt (Eagle, erfahren), Cpl. Theo Lindqvist (Viper, frisch). Ausbilder: Maj. Okoro, Rufname "Range". Ablauf: Intro → Training "Dry Run" (endet mit "This is real") → "Nightlight" → Epilog je Ergebnis. Die Story-Einsätze sind frei wählbar, nichts wird freigeschaltet. Die Kampagne (M8) ist ein eigener Modus daneben. Ton: nüchtern, ohne Heldenpathos.
 
 Gesamtbewertung in einem Wort: Commendation, Satisfactory, Under Review (auch sauberer Abbruch), Inquiry (gescheitert oder Einsatzregel verletzt).
 
 ## Erste Mission: "Nachtlicht"
 Eine entführte Ingenieurin (Dr. Lena Aric, Chefingenieurin des Kaltbach-Staudamms) wird in einem abgelegenen Gehöft in einem fiktiven Land vermutet. Zwei Trupps, eine Drohne mit begrenzter Flugzeit, 40 Minuten bis zum Morgengrauen. Der Informant liegt bei einem Detail falsch.
 
+## Kampagne (ab M8)
+Kurswechsel: Neben Training und Story-Einsätzen gibt es eine **Kampagne**. Lantern baut eine Vorwärtsbasis in einer Region von Valdora auf. Die Führung per Funk bleibt der Kern; neu ist, was zwischen den Einsätzen passiert.
+
+- **Region aus dem Seed:** 20 × 14 Felder à 1 km (Meer im Westen, Berge im Osten, dazwischen Küste, Ebene, Wald, Hügel). Basis an der Küste. 7 feindliche Außenposten (Lager, Depot, Radarstation, Hafen, Flugfeld, zuletzt eine Festung), je weiter weg, desto stärker (Stärke 1 bis 5). Gleicher Seed, gleiche Region.
+- **Nebel auch hier:** Die Stärke eines Postens sieht der Spieler nur als Spanne (z. B. 2 bis 4). Mit Radar wird sie genau.
+- **Credits:** Start mit 600. Einnahmen nur aus Einsätzen: Belohnung des Postens mal Urteil (Commendation 100 %, Satisfactory 75 %, Under Review 40 %, Inquiry 25 %), nur bei Erfolg. Nach jedem Einsatz 60 Credits Mandatsgeld, damit man nie festsitzt.
+- **Gebäude (Stufen):** Gefechtsstand (2/3/4 Einheiten pro Einsatz), Kaserne (Schützentrupp; Stufe 2 Aufklärer), Fahrzeughalle (Radpanzer; Stufe 2 Kampfpanzer), Hubschrauberlandeplatz (Luftlandetrupp), Hafen (Bootstrupp), Flugfeld (Aufklärungsflugzeug "Hawk" in jedem Einsatz), Radar (mehr Aufklärungspunkte, klarerer Funk, genaue Stärke), Feldlazarett (weniger Stress).
+- **Einheiten:** Jede Klasse ist im Einsatz ein Trupp mit eigenen Werten: Tempo, Sicht, Stressfaktor, **Lautstärke** (Anteil der feindlichen Entdeckungsreichweite) und **Takedown-Bonus**. Panzer: stark, aber weithin zu hören. Aufklärer: leise, sehen weit, schwach im Zugriff. Luftlandetrupp startet nahe am Ziel, Bootstrupp an einer Anlandestelle (nur Küstenposten). Jeder Einsatz kostet Treibstoff und Munition pro Einheit.
+- **Einsätze aus dem Seed:** Ein Einsatz gegen einen Posten wird als normale Missionsdatei erzeugt (Gebäude, Wachen, Checkpoint, Streifen, Informant mit 30 % Irrtum, Beobachtungsposten, Sperrzone, Funklöcher in Hügeln). Ziel: Geisel befreien, Unterlagen sichern oder Quartiermeister festnehmen; mechanisch immer sichern und zum Abholpunkt bringen. Drei Varianten, wo das Ziel wirklich ist.
+- **Folgen:** Erfolg nimmt den Posten. Scheitern verstärkt ihn (+1). Abbruch ändert nichts. Jeder Einsatz ist ein Tag. Ein Einsatz wird nur einmal gespielt (kein Neustart derselben Nacht).
+- **Festung** erst nach 4 genommenen Posten. Alle 7 genommen: Kampagne gewonnen.
+- Einheiten gehen nicht verloren (noch nicht, siehe IDEAS.md).
+
 ## Nicht im ersten Release
-Multiplayer, Spracherkennung, 3D, Kampagne, Missionseditor, KI-generierte Funksprüche.
+Multiplayer, Spracherkennung, 3D, Missionseditor, KI-generierte Funksprüche.

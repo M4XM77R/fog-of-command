@@ -60,6 +60,8 @@ pub struct EnemyFrame {
     pub strength: u32,
     /// Searching after an alarm.
     pub searching: bool,
+    /// Subdued by a squad (M7).
+    pub detained: bool,
 }
 
 impl Replay {
@@ -135,6 +137,7 @@ impl TruthFrame {
                     pos: e.pos,
                     strength: e.strength,
                     searching: e.search.is_some(),
+                    detained: e.detained,
                 })
                 .collect(),
             alarm: world.alarm.is_some(),

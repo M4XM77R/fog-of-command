@@ -13,12 +13,12 @@
   /** Mission texts from the language file, by the mission's text key. */
   function text(part: string): string | null {
     const key = `mission.${briefing.text_key}.${part}`;
-    return briefing.text_key && has(key) ? t(key) : null;
+    return briefing.text_key && has(key) ? t(key, briefing.text_params) : null;
   }
   /** Story texts (M6): `story.<key>.<part>`. */
   function story(part: string): string | null {
     const key = `story.${briefing.text_key}.${part}`;
-    return briefing.text_key && has(key) ? t(key) : null;
+    return briefing.text_key && has(key) ? t(key, briefing.text_params) : null;
   }
   const rules = $derived(
     [1, 2, 3, 4, 5].map((n) => text(`roe${n}`)).filter((r): r is string => r !== null),
@@ -47,7 +47,7 @@
     <ul>
       {#each briefing.units as u (u.callsign)}
         <li>
-          <span class="own">{u.callsign}</span> · {t(`kind.${u.kind}`)}{u.experience
+          <span class="own">{u.callsign}</span> · {u.class ? t(`class.${u.class}`) : t(`kind.${u.kind}`)}{u.experience
             ? ` · ${t(`experience.${u.experience}`)}`
             : ""}
           {#if text(`leader.${u.callsign}`)}

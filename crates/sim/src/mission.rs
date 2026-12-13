@@ -1,12 +1,13 @@
 //! Mission data as loaded from `missions/*.json` (architecture rule 4).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use rand_chacha::ChaCha8Rng;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::UnitClass;
 use crate::geom::{Pos, Tick, Waypoint};
 use crate::intel::Reliability;
 use crate::tutorial::TutorialSpec;
@@ -23,6 +24,9 @@ pub struct Mission {
     /// Key of the mission texts in the language file (`mission.<key>.*`).
     #[serde(default)]
     pub text_key: Option<String>,
+    /// Values for the `{placeholders}` in the mission texts (generated operations, M8).
+    #[serde(default)]
+    pub text_params: BTreeMap<String, String>,
     /// Seconds until the mission fails (dawn). 0: no limit.
     #[serde(default)]
     pub time_limit_s: u64,
@@ -75,6 +79,9 @@ pub struct Mission {
     /// Stress of the squads. `None`: squads never get stressed.
     #[serde(default)]
     pub stress: Option<StressSpec>,
+    /// Squads may subdue enemy groups (M7). `None`: they cannot.
+    #[serde(default)]
+    pub subdue: Option<SubdueSpec>,
     /// After an alarm, the nearest moving enemy group searches the spot for this long.
     /// 0: nobody searches.
     #[serde(default)]
@@ -135,6 +142,72 @@ pub struct StressSpec {
     pub spotted_again: u32,
     /// Calm-down per 10 seconds while nothing stressful happens.
     pub calm_per_10s: u32,
+}
+
+/// Rules of engagement for subduing enemy groups.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubdueRules {
+    /// A takedown that turns loud breaks the rules, unless the squad had
+    /// already been spotted (self-defence).
+    #[default]
+    SilentOnly,
+    /// Loud is allowed.
+    Any,
+}
+
+/// How subduing an enemy group works (M7). Chances in percent, times in seconds.
+/// Every field has a default, so `"subdue": {}` is a valid mission entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubdueSpec {
+    pub rules: SubdueRules,
+    /// The group must be this close when the order comes.
+    pub range_m: i64,
+    /// Closing in before the attempt is decided.
+    pub approach_s: u64,
+    /// After a silent takedown the squad is busy detaining the group.
+    pub detain_s: u64,
+    /// Chance against a single enemy, calm and briefed for `fast`.
+    pub chance_pct: i64,
+    /// Less for every enemy beyond the first.
+    pub per_extra_enemy_pct: i64,
+    /// More when the squad moves quietly.
+    pub quiet_bonus_pct: i64,
+    /// More for every other squad within `range_m` of the group.
+    pub support_pct: i64,
+    pub tense_malus_pct: i64,
+    pub shaken_malus_pct: i64,
+    /// Chance that one enemy slips away unnoticed (groups of two or more).
+    pub slip_tense_pct: u32,
+    pub slip_shaken_pct: u32,
+    /// The one who slipped away raises the alarm after this long.
+    pub escape_alarm_min_s: u64,
+    pub escape_alarm_max_s: u64,
+    /// Stress a squad takes when a takedown turns loud.
+    pub failed_stress: u32,
+}
+
+impl Default for SubdueSpec {
+    fn default() -> Self {
+        Self {
+            rules: SubdueRules::SilentOnly,
+            range_m: 40,
+            approach_s: 15,
+            detain_s: 60,
+            chance_pct: 65,
+            per_extra_enemy_pct: 20,
+            quiet_bonus_pct: 10,
+            support_pct: 15,
+            tense_malus_pct: 15,
+            shaken_malus_pct: 30,
+            slip_tense_pct: 25,
+            slip_shaken_pct: 50,
+            escape_alarm_min_s: 30,
+            escape_alarm_max_s: 90,
+            failed_stress: 30,
+        }
+    }
 }
 
 /// One way the night can be: who is where. Replaces the base mission's enemies
@@ -292,6 +365,16 @@ pub struct SquadSpec {
     /// How much stress the squad takes, in percent (experience). Default 100.
     #[serde(default = "full")]
     pub stress_factor_pct: u32,
+    /// What the unit is (M8). `None`: a plain squad, as in the story missions.
+    #[serde(default)]
+    pub class: Option<UnitClass>,
+    /// How easy the squad is to notice, in percent of the enemy's detection
+    /// range (a tank is loud, a recon team is not). Default 100.
+    #[serde(default = "full")]
+    pub signature_pct: u32,
+    /// Added to the chance of a silent takedown by this squad, in percent.
+    #[serde(default)]
+    pub subdue_bonus_pct: i64,
 }
 
 fn full() -> u32 {
@@ -410,6 +493,11 @@ impl Mission {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn check_for_tests(&self) -> Result<(), String> {
+        self.check()
+    }
+
     fn check_one(&self) -> Result<(), String> {
         if self.squads.is_empty() {
             return Err("a mission needs at least one squad".into());
@@ -525,6 +613,20 @@ mod tests {
     const M1_TEST: &str = include_str!("../../../missions/m1_test.json");
     const M3_TEST: &str = include_str!("../../../missions/m3_test.json");
     const NACHTLICHT: &str = include_str!("../../../missions/nachtlicht.json");
+
+    #[test]
+    fn subdue_rules_have_defaults() {
+        let m = Mission::from_json(
+            r#"{ "name": "t", "position_report_interval_s": 0, "subdue": { "rules": "any" },
+                 "squads": [{ "callsign": "E", "start": { "x_m": 0, "y_m": 0 },
+                              "speed_mm_per_s": 1000, "speed_jitter_mm_per_s": 0 }] }"#,
+        )
+        .unwrap();
+        let spec = m.subdue.unwrap();
+        assert_eq!(spec.rules, SubdueRules::Any);
+        assert_eq!(spec.range_m, 40);
+        assert_eq!(spec.chance_pct, 65);
+    }
 
     #[test]
     fn bundled_test_mission_parses() {
