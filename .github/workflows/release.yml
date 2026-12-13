@@ -13,19 +13,33 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     steps:
+      - name: Signing key present?
+        id: key
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then echo "ok=true" >> "$GITHUB_OUTPUT";
+          else echo "::warning::Secret TAURI_SIGNING_PRIVATE_KEY is missing, no release built."; fi
       - uses: actions/checkout@v4
+        if: steps.key.outputs.ok == 'true'
       - name: System packages for Tauri
+        if: steps.key.outputs.ok == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - uses: actions/setup-node@v4
+        if: steps.key.outputs.ok == 'true'
         with:
           node-version: 20
           cache: npm
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.key.outputs.ok == 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.key.outputs.ok == 'true'
       - run: npm ci
+        if: steps.key.outputs.ok == 'true'
       - uses: tauri-apps/tauri-action@v0
+        if: steps.key.outputs.ok == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
