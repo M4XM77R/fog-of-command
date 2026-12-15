@@ -158,6 +158,8 @@
         return debrief.time_limit === 0 ? t("detail.no_limit") : t("detail.time_left", { time: duration(d.left) });
       case "dawn":
         return t("detail.dawn");
+      case "casualties":
+        return t("detail.casualties", { n: d.strength });
     }
   }
 </script>
@@ -262,10 +264,25 @@
             ? t("debrief.enemy_seen", { strength: strengthText(e.strength), labels: e.contacts.join(", ") })
             : t("debrief.enemy_unseen", { strength: strengthText(e.strength) })}{e.detained
             ? ` · ${t("debrief.enemy_detained")}`
-            : ""}{e.escaped > 0 ? ` · ${t("debrief.enemy_escaped", { n: e.escaped })}` : ""}
+            : ""}{e.escaped > 0 ? ` · ${t("debrief.enemy_escaped", { n: e.escaped })}` : ""}{e.left === 0
+            ? ` · ${t("debrief.enemy_destroyed")}`
+            : e.broken
+              ? ` · ${t("debrief.enemy_broken", { n: e.left })}`
+              : e.left < e.strength
+                ? ` · ${t("debrief.enemy_losses", { n: e.left })}`
+                : ""}
         </li>
       {/each}
     </ul>
+
+    {#if picture.briefing.battle}
+      <h2>{t("units.title")}</h2>
+      <ul>
+        {#each debrief.units as u (u.callsign)}
+          <li>{u.callsign} · {t("debrief.unit_strength", { n: u.strength })}</li>
+        {/each}
+      </ul>
+    {/if}
 
     {#if debrief.takedowns.length > 0}
       <h2>{t("debrief.takedowns")}</h2>

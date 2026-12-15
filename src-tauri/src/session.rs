@@ -154,6 +154,20 @@ impl Session {
         }
     }
 
+    /// Each squad's fighting strength at the end, percent (debrief phase
+    /// only, rule 1). Battles carry losses into the campaign (M10).
+    pub fn squad_strengths(&self) -> Vec<u32> {
+        match self.phase {
+            Phase::Debrief => self
+                .sim
+                .as_ref()
+                .and_then(|s| s.debrief())
+                .map(|d| d.units.iter().map(|u| u.strength).collect())
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        }
+    }
+
     /// How the mission ended (debrief phase only, rule 1).
     pub fn outcome(&self) -> Option<Outcome> {
         match self.phase {

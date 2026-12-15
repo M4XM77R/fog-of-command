@@ -6,6 +6,7 @@
 
 mod campaign;
 mod catalog;
+mod combat;
 mod command;
 mod debrief;
 mod front;
@@ -22,6 +23,7 @@ mod region;
 mod replay;
 mod report;
 mod sim;
+mod skirmish;
 mod tutorial;
 mod world;
 
@@ -40,16 +42,16 @@ pub use geom::{Pos, Tick, Waypoint};
 pub use history::{History, Marker, MarkerKind, StressCurve, Unscrambled};
 pub use intel::{Reliability, Source};
 pub use mission::{
-    AreaSpec, BuildingSpec, DelaySpec, DroneSpec, EnemySpec, IntelClaim, IntelSpec, Mission,
-    MissionError, OccupantSpec, PhaseLineSpec, Point, PostSpec, RadioSpec, ReconSpec, SquadSpec,
-    StressSpec, SubdueRules, SubdueSpec, VariantSpec, WaypointSpec,
+    AreaSpec, BattleGoal, BattleSpec, BuildingSpec, DelaySpec, DroneSpec, EnemySpec, IntelClaim,
+    IntelSpec, Mission, MissionError, OccupantSpec, PhaseLineSpec, Point, PostSpec, RadioSpec,
+    ReconSpec, SquadSpec, StressSpec, SubdueRules, SubdueSpec, VariantSpec, WaypointSpec,
 };
 pub use operation::{RosterUnit, Support, generate as generate_operation};
 pub use phase::Phase;
 pub use picture::{
-    Area, Briefing, BuildingEntry, BuildingReport, ChannelView, ContactEntry, Experience,
-    ObjectiveTip, OrderState, OrderStatus, PhaseLine, PlayerPicture, PositionFix, RadioEntry,
-    ReconMenu, ReportedStatus, SubdueBrief, TipOffer, UnitBrief, UnitKind, UnitPicture,
+    Area, BattleBrief, Briefing, BuildingEntry, BuildingReport, ChannelView, ContactEntry,
+    Experience, ObjectiveTip, OrderState, OrderStatus, PhaseLine, PlayerPicture, PositionFix,
+    RadioEntry, ReconMenu, ReportedStatus, SubdueBrief, TipOffer, UnitBrief, UnitKind, UnitPicture,
 };
 pub use plan::{ContactRule, Pace, Plan, PlanError, Recon, SquadPlan};
 pub use radio::Speaker;
@@ -57,4 +59,5 @@ pub use region::{Cell, ObjectiveKind, Outpost, OutpostKind, Region, Terrain};
 pub use replay::{EnemyFrame, Replay, ReplayFrame, TruthFrame, UnitFrame};
 pub use report::{Gap, Report, ReportKind, SecureFailure, SubdueFailure, Tone};
 pub use sim::Simulation;
+pub use skirmish::{BattleSetup, auto_resolve, generate as generate_battle};
 pub use tutorial::{Event, Highlight, StepSpec, Trigger, Tutorial, TutorialSpec, TutorialView};

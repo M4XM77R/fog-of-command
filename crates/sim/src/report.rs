@@ -257,6 +257,29 @@ pub enum ReportKind {
     MovingOn,
     /// Garbled beyond recognition. Only ever a blanked report (`Gap::All`).
     Unreadable,
+    /// The squad is taking fire (M10). `contact`: from which group, if known.
+    UnderFire {
+        contact: Option<u32>,
+    },
+    /// Losses: the squad's fighting strength in percent.
+    Casualties {
+        strength: u32,
+    },
+    /// Too many losses: the squad falls back to its start on its own.
+    FallingBack {
+        strength: u32,
+    },
+    /// The squad cannot fight or move any more.
+    OutOfAction,
+    /// The group broke under fire and runs.
+    EnemyBroken {
+        contact: u32,
+    },
+    EnemyDestroyed {
+        contact: u32,
+    },
+    /// The squad stands in the sector and no enemy is left there.
+    SectorClear,
 }
 
 impl fmt::Display for Report {
@@ -349,6 +372,18 @@ impl fmt::Display for Report {
             ReportKind::TakingCover { contact } => write!(f, "TAKING COVER (C{contact})"),
             ReportKind::MovingOn => write!(f, "MOVING ON"),
             ReportKind::Unreadable => write!(f, "~~~ unreadable ~~~"),
+            ReportKind::UnderFire { contact } => match contact {
+                Some(c) => write!(f, "UNDER FIRE from C{c}"),
+                None => write!(f, "UNDER FIRE"),
+            },
+            ReportKind::Casualties { strength } => write!(f, "CASUALTIES, {strength}% strength"),
+            ReportKind::FallingBack { strength } => {
+                write!(f, "FALLING BACK, {strength}% strength")
+            }
+            ReportKind::OutOfAction => write!(f, "OUT OF ACTION"),
+            ReportKind::EnemyBroken { contact } => write!(f, "C{contact} BROKEN, RUNNING"),
+            ReportKind::EnemyDestroyed { contact } => write!(f, "C{contact} DESTROYED"),
+            ReportKind::SectorClear => write!(f, "SECTOR CLEAR"),
         }?;
         if !self.gaps.is_empty() && !self.unreadable() {
             write!(f, " [garbled: {:?}]", self.gaps)?;

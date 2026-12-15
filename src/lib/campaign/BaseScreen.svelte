@@ -13,6 +13,7 @@
     LogEntry,
     OutpostView,
     RecruitView,
+    RosterUnit,
     TargetView,
   } from "../types";
   import RegionMap from "./RegionMap.svelte";
@@ -74,11 +75,23 @@
     if (await game.attack(group.id, target.cell)) blip();
   }
 
-  function command(target: TargetView) {
+  function infiltrate(target: TargetView) {
     if (!group || target.outpost === null) return;
     wake();
     blip();
     void game.launch(group.id, target.outpost);
+  }
+
+  function command(target: TargetView) {
+    if (!group) return;
+    wake();
+    blip();
+    void game.battle(group.id, target.cell);
+  }
+
+  /** The button that leads the battle: assault an outpost, engage or hold against a band. */
+  function battleKey(target: TargetView): "assault" | "engage" | "hold" {
+    return target.outpost !== null ? "assault" : target.hold ? "hold" : "engage";
   }
 
   function toggle(callsign: string) {
@@ -194,7 +207,16 @@
         return t("log.dawn", { day: e.day, income: e.income });
       case "lost":
         return t("log.lost", { day: e.day });
+      case "unit_lost":
+        return t("log.unit_lost", { day: e.day, callsign: e.callsign });
+      case "called_off":
+        return t("log.called_off", { day: e.day, group: e.group, place: e.place ?? t("log.the_band") });
     }
+  }
+
+  /** A unit's strength, shown only when it took losses. */
+  function wounded(u: RosterUnit | undefined): string {
+    return u && u.strength < 100 ? t("front.strength", { n: u.strength }) : "";
   }
 
   function threat(o: OutpostView): string {
@@ -357,9 +379,12 @@
           <h2>{t("front.group", { n: group.id })}</h2>
           <button class="quiet small" onclick={() => (groupId = null)}>✕</button>
         </div>
-        <ul class="plain">
+        <ul class="plain" title={t("front.heal_hint")}>
           {#each group.units as u (u.callsign)}
-            <li><span class="own">{u.callsign}</span> <span class="dim small">{t(`class.${u.class}`)}</span></li>
+            <li>
+              <span class="own">{u.callsign}</span> <span class="dim small">{t(`class.${u.class}`)}</span>
+              <span class="mono small" class:alert={u.strength < 50}>{wounded(u)}</span>
+            </li>
           {/each}
         </ul>
         <p class="mono small dim">
@@ -389,14 +414,22 @@
               >
                 {t("front.auto", { cost: group.sortie_cost })}
               </button>
+              <button
+                class="buy own-border"
+                disabled={group.sortie_cost > campaign.credits}
+                title={t(`front.${battleKey(target)}_hint`)}
+                onclick={() => command(target)}
+              >
+                {t(`front.${battleKey(target)}`)}
+              </button>
               {#if target.outpost !== null}
                 <button
                   class="buy own-border"
                   disabled={group.sortie_cost > campaign.credits}
-                  title={t("front.command_hint")}
-                  onclick={() => command(target)}
+                  title={t("front.infiltrate_hint")}
+                  onclick={() => infiltrate(target)}
                 >
-                  {t("front.command")}
+                  {t("front.infiltrate")}
                 </button>
               {/if}
             </div>
@@ -439,6 +472,7 @@
                 <span class="tick mono">{on ? "▣" : "□"}</span>
                 <span class="own">{callsign}</span>
                 <span class="dim small">{unit ? t(`class.${unit.class}`) : ""}</span>
+                <span class="mono small" class:alert={(unit?.strength ?? 100) < 50}>{wounded(unit)}</span>
               </button>
             </li>
           {/each}
@@ -476,7 +510,7 @@
       <h2>{t("base.log")}</h2>
       <ul>
         {#each campaign.log.slice(0, 16) as e, i (i)}
-          <li class="small" class:alert={e.type === "base_attacked" || e.type === "retaken" || e.type === "lost"}>{logText(e)}</li>
+          <li class="small" class:alert={e.type === "base_attacked" || e.type === "retaken" || e.type === "lost" || e.type === "unit_lost"}>{logText(e)}</li>
         {/each}
       </ul>
     </section>

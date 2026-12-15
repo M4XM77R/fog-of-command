@@ -31,6 +31,10 @@ pub enum FailReason {
     Dawn,
     /// The objective was taken away after an alarm.
     ObjectiveMoved,
+    /// Every squad is out of action (M10).
+    Overrun,
+    /// The enemy held the sector (M10).
+    SectorLost,
 }
 
 /// The five criteria from DESIGN.md ("Bewertung").
@@ -56,12 +60,26 @@ pub enum Grade {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Detail {
-    Outcome { outcome: Outcome },
-    Compromised { squads: u32 },
-    Civilians { endangered: bool },
-    Violations { count: u32 },
-    TimeLeft { left: Tick },
+    Outcome {
+        outcome: Outcome,
+    },
+    Compromised {
+        squads: u32,
+    },
+    Civilians {
+        endangered: bool,
+    },
+    Violations {
+        count: u32,
+    },
+    TimeLeft {
+        left: Tick,
+    },
     Dawn,
+    /// Battles (M10): the squads' average fighting strength at the end, percent.
+    Casualties {
+        strength: u32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -120,6 +138,10 @@ pub struct EnemyTruth {
     pub detained: bool,
     /// Slipped away during the takedown.
     pub escaped: u32,
+    /// Fighters left at the end (M10 battles; `strength` is how many it started with).
+    pub left: u32,
+    /// Broke under fire and ran (M10).
+    pub broken: bool,
 }
 
 /// One takedown as it really went (M7).
@@ -161,6 +183,8 @@ pub struct UnitTruth {
     pub callsign: String,
     pub pos: Pos,
     pub compromised: bool,
+    /// Fighting strength at the end, percent (M10).
+    pub strength: u32,
 }
 
 /// Whether an informant tip the player had was right.
@@ -205,51 +229,55 @@ impl Debrief {
     ) -> Self {
         let compromised = world.squads().filter(|u| u.compromised).count() as u32;
         let time_limit = mission.time_limit();
-        let gradings = vec![
-            Grading {
-                criterion: Criterion::Mission,
-                grade: match outcome {
-                    Outcome::Success => Grade::Good,
-                    Outcome::Aborted => Grade::Partial,
-                    Outcome::Failed { .. } => Grade::Bad,
+        let gradings = if mission.battle.is_some() {
+            battle_gradings(world, outcome, ended_at, time_limit)
+        } else {
+            vec![
+                Grading {
+                    criterion: Criterion::Mission,
+                    grade: match outcome {
+                        Outcome::Success => Grade::Good,
+                        Outcome::Aborted => Grade::Partial,
+                        Outcome::Failed { .. } => Grade::Bad,
+                    },
+                    detail: Detail::Outcome { outcome },
                 },
-                detail: Detail::Outcome { outcome },
-            },
-            Grading {
-                criterion: Criterion::OwnPeople,
-                grade: match compromised {
-                    0 => Grade::Good,
-                    1 => Grade::Partial,
-                    _ => Grade::Bad,
+                Grading {
+                    criterion: Criterion::OwnPeople,
+                    grade: match compromised {
+                        0 => Grade::Good,
+                        1 => Grade::Partial,
+                        _ => Grade::Bad,
+                    },
+                    detail: Detail::Compromised {
+                        squads: compromised,
+                    },
                 },
-                detail: Detail::Compromised {
-                    squads: compromised,
+                Grading {
+                    criterion: Criterion::Civilians,
+                    grade: if world.civilians_endangered {
+                        Grade::Bad
+                    } else {
+                        Grade::Good
+                    },
+                    detail: Detail::Civilians {
+                        endangered: world.civilians_endangered,
+                    },
                 },
-            },
-            Grading {
-                criterion: Criterion::Civilians,
-                grade: if world.civilians_endangered {
-                    Grade::Bad
-                } else {
-                    Grade::Good
+                Grading {
+                    criterion: Criterion::Rules,
+                    grade: match world.rule_violations {
+                        0 => Grade::Good,
+                        1 => Grade::Partial,
+                        _ => Grade::Bad,
+                    },
+                    detail: Detail::Violations {
+                        count: world.rule_violations,
+                    },
                 },
-                detail: Detail::Civilians {
-                    endangered: world.civilians_endangered,
-                },
-            },
-            Grading {
-                criterion: Criterion::Rules,
-                grade: match world.rule_violations {
-                    0 => Grade::Good,
-                    1 => Grade::Partial,
-                    _ => Grade::Bad,
-                },
-                detail: Detail::Violations {
-                    count: world.rule_violations,
-                },
-            },
-            time_grading(outcome, ended_at, time_limit),
-        ];
+                time_grading(outcome, ended_at, time_limit),
+            ]
+        };
 
         let enemies = world
             .enemies
@@ -263,7 +291,9 @@ impl Debrief {
                     .collect();
                 labels.sort_unstable();
                 EnemyTruth {
-                    strength: enemy.strength,
+                    strength: enemy.start_strength,
+                    left: enemy.strength,
+                    broken: enemy.routed,
                     start: enemy.start,
                     pos: enemy.pos,
                     contacts: labels.into_iter().map(|l| format!("C{l}")).collect(),
@@ -325,6 +355,7 @@ impl Debrief {
                     callsign: u.callsign.clone(),
                     pos: u.pos,
                     compromised: u.compromised,
+                    strength: u.strength.div_ceil(1000),
                 })
                 .collect(),
             intel,
@@ -333,6 +364,57 @@ impl Debrief {
             history,
         }
     }
+}
+
+/// A battle is judged by its result, the losses and (taking a sector) the
+/// pace; there are no civilians and no takedown rules on the field.
+fn battle_gradings(
+    world: &WorldState,
+    outcome: Outcome,
+    ended_at: Tick,
+    limit: Tick,
+) -> Vec<Grading> {
+    let squads: Vec<u32> = world.squads().map(|u| u.strength.div_ceil(1000)).collect();
+    let strength = squads.iter().sum::<u32>() / (squads.len().max(1) as u32);
+    let mut gradings = vec![
+        Grading {
+            criterion: Criterion::Mission,
+            grade: match outcome {
+                Outcome::Success => Grade::Good,
+                Outcome::Aborted => Grade::Partial,
+                Outcome::Failed { .. } => Grade::Bad,
+            },
+            detail: Detail::Outcome { outcome },
+        },
+        Grading {
+            criterion: Criterion::OwnPeople,
+            grade: match strength {
+                70.. => Grade::Good,
+                40..70 => Grade::Partial,
+                _ => Grade::Bad,
+            },
+            detail: Detail::Casualties { strength },
+        },
+    ];
+    let take = world
+        .battle
+        .as_ref()
+        .is_some_and(|b| b.goal == crate::mission::BattleGoal::Take);
+    if take {
+        let left = Tick(limit.0.saturating_sub(ended_at.0));
+        gradings.push(Grading {
+            criterion: Criterion::Time,
+            grade: if outcome != Outcome::Success {
+                Grade::Bad
+            } else if left.0 * 2 >= limit.0 {
+                Grade::Good
+            } else {
+                Grade::Partial
+            },
+            detail: Detail::TimeLeft { left },
+        });
+    }
+    gradings
 }
 
 fn time_grading(outcome: Outcome, ended_at: Tick, limit: Tick) -> Grading {

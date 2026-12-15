@@ -80,6 +80,8 @@ pub(crate) struct WorldState {
     escapes: Vec<(Tick, Pos)>,
     /// Every takedown attempt, for the debrief.
     pub takedowns: Vec<Takedown>,
+    /// The fight for a sector (M10), if this is a battle mission.
+    pub battle: Option<crate::combat::Battle>,
 }
 
 /// A squad busy with a takedown (M7).
@@ -126,6 +128,21 @@ pub(crate) struct Enemy {
     pub escaped: u32,
     /// Another enemy group came by and found it detained (alarm raised).
     pub(crate) found: bool,
+    /// Strength at the start (M10: `strength` drops with casualties).
+    pub(crate) start_strength: u32,
+    /// Damage taken towards the next casualty, in thousandths of a fighter.
+    pub(crate) wounds: u32,
+    /// Broke under fire: falls back to `retreat_to` and fights no more.
+    pub(crate) routed: bool,
+    pub(crate) retreat_to: Option<Pos>,
+    /// In a firefight this round: holds its ground.
+    pub(crate) engaged: bool,
+    /// Breaks at this share of its fighters (percent).
+    pub(crate) break_pct: u32,
+    /// Stands still until this tick (attack waves).
+    wait_until: Tick,
+    /// Walks its patrol once (an attack) instead of looping.
+    assault: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,7 +193,7 @@ pub(crate) struct Unit {
     /// Orders waiting for a code word.
     pub waiting: Vec<CodewordOrder>,
     /// Last waypoint reached (or the start): where `Evade` leads.
-    anchor: Waypoint,
+    pub(crate) anchor: Waypoint,
     /// Building being secured and when it is done.
     securing: Option<(usize, Tick)>,
     pub subduing: Option<Subduing>,
@@ -187,7 +204,7 @@ pub(crate) struct Unit {
     pub flight_left: Tick,
     pub airborne: bool,
     returning: bool,
-    base: Pos,
+    pub(crate) base: Pos,
     /// In thousandths of a point (see `STRESS_MAX`). Squads only.
     pub stress: u32,
     /// Percent of every stress gain the squad takes (experience).
@@ -206,6 +223,14 @@ pub(crate) struct Unit {
     /// Since when the unit is in a dead zone.
     cut_off_since: Option<Tick>,
     last_spotted: Option<Tick>,
+    /// Fighting strength in thousandths of a percent (M10): 100 % at the start.
+    pub strength: u32,
+    /// Firepower at full strength.
+    pub(crate) power: u32,
+    /// Took fire in the last combat round.
+    pub(crate) under_fire: bool,
+    /// Fell back on its own after heavy losses.
+    pub falling_back: bool,
 }
 
 impl WorldState {
@@ -261,6 +286,10 @@ impl WorldState {
             pinned: false,
             cut_off_since: None,
             last_spotted: None,
+            strength: crate::combat::FULL,
+            power: 0,
+            under_fire: false,
+            falling_back: false,
         };
 
         let mut units = Vec::new();
@@ -284,6 +313,8 @@ impl WorldState {
             unit.stress_factor = spec.stress_factor_pct;
             unit.signature = i64::from(spec.signature_pct);
             unit.subdue_bonus = spec.subdue_bonus_pct;
+            unit.power = spec.power;
+            unit.strength = spec.strength_pct.clamp(1, 100) * (crate::combat::FULL / 100);
             units.push(unit);
         }
         if let Some(d) = mission
@@ -348,6 +379,7 @@ impl WorldState {
             subdue: mission.subdue.clone(),
             escapes: Vec::new(),
             takedowns: Vec::new(),
+            battle: mission.battle.as_ref().map(crate::combat::Battle::new),
         }
     }
 
@@ -363,7 +395,7 @@ impl WorldState {
     }
 
     /// Adds stress to a squad, scaled by its experience. No stress model: nothing.
-    fn stress(&mut self, unit: usize, points: u32) {
+    pub(crate) fn stress(&mut self, unit: usize, points: u32) {
         stress_unit(&mut self.units[unit], self.stress.is_some(), points);
     }
 
@@ -387,7 +419,7 @@ impl WorldState {
         let searcher = self
             .enemies
             .iter_mut()
-            .filter(|e| e.speed > 0 && !e.detained)
+            .filter(|e| e.speed > 0 && e.fighting())
             .min_by_key(|e| e.pos.distance_to(pos));
         if let Some(enemy) = searcher {
             enemy.search = Some(Search {
@@ -431,7 +463,7 @@ impl WorldState {
             let threatened = self
                 .enemies
                 .iter()
-                .any(|e| !e.detained && e.pos.distance_to(pos) <= near);
+                .any(|e| e.fighting() && e.pos.distance_to(pos) <= near);
             let mut gain = 0;
             if threatened {
                 gain += spec.near_per_s * POINT / Tick::PER_SECOND as u32;
@@ -676,6 +708,10 @@ impl WorldState {
             match unit.kind {
                 UnitKind::Post => {}
                 UnitKind::Squad => {
+                    if unit.strength == 0 {
+                        // Out of action: goes nowhere.
+                        continue;
+                    }
                     let before = unit.pos;
                     if let Some(Subduing::Approach { enemy, .. }) = unit.subduing {
                         // Closing in: straight at the group, which the squad can see.
@@ -789,7 +825,7 @@ impl WorldState {
             }
             let mut new_contacts = Vec::new();
             for (enemy, slot) in enemies.iter().zip(unit.sightings.iter_mut()) {
-                if enemy.detained {
+                if enemy.gone() {
                     // Out of the game: no more reports, and no "lost" either.
                     if let Some(s) = slot {
                         s.visible = false;
@@ -942,7 +978,7 @@ impl WorldState {
                 _ => None,
             };
             let seen = self.enemies.iter().enumerate().any(|(e, enemy)| {
-                !enemy.detained && target != Some(e) && enemy.pos.distance_to(pos) <= range
+                enemy.fighting() && target != Some(e) && enemy.pos.distance_to(pos) <= range
             });
             if !seen {
                 continue;
@@ -1030,7 +1066,7 @@ impl WorldState {
                     .iter()
                     .position(|s| s.is_some_and(|s| s.label == contact))
             })
-            .filter(|&e| !self.enemies[e].detained)
+            .filter(|&e| self.enemies[e].fighting())
             .ok_or(SubdueFailure::NoContact)
             .and_then(|e| {
                 if self.enemies[e].pos.distance_to(pos) <= spec.range_m * 1000 {
@@ -1331,11 +1367,42 @@ impl Enemy {
             detained: false,
             escaped: 0,
             found: false,
+            start_strength: spec.strength,
+            wounds: 0,
+            routed: false,
+            retreat_to: None,
+            engaged: false,
+            break_pct: 40,
+            wait_until: Tick::from_secs(spec.delay_s),
+            assault: spec.assault,
         }
     }
 
+    /// Out of the game: detained, wiped out, or broken and gone.
+    pub(crate) fn gone(&self) -> bool {
+        self.detained
+            || self.strength == 0
+            || (self.routed && self.retreat_to.is_none_or(|p| p == self.pos))
+    }
+
+    /// Can still notice, fight and be taken down.
+    pub(crate) fn fighting(&self) -> bool {
+        !self.detained && !self.routed && self.strength > 0
+    }
+
     fn advance(&mut self, now: Tick) {
-        if self.detained {
+        if self.gone() {
+            return;
+        }
+        if self.routed {
+            if let Some(to) = self.retreat_to {
+                // Broken groups run: at least walking pace.
+                let speed = self.speed.max(150);
+                self.pos = self.pos.step_towards(to, speed).0;
+            }
+            return;
+        }
+        if self.engaged || now < self.wait_until {
             return;
         }
         if let Some(search) = &mut self.search {
@@ -1357,10 +1424,16 @@ impl Enemy {
         if self.circuit.len() < 2 || self.speed == 0 {
             return;
         }
+        if self.assault && self.next >= self.circuit.len() {
+            return;
+        }
         let (pos, reached) = self.pos.step_towards(self.circuit[self.next], self.speed);
         self.pos = pos;
         if reached {
-            self.next = (self.next + 1) % self.circuit.len();
+            self.next += 1;
+            if !self.assault {
+                self.next %= self.circuit.len();
+            }
         }
     }
 }
@@ -1464,6 +1537,8 @@ mod tests {
                 .map(|&(x_m, y_m)| Point { x_m, y_m })
                 .collect(),
             speed_mm_per_s,
+            delay_s: 0,
+            assault: false,
         })
     }
 

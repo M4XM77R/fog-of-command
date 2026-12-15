@@ -104,6 +104,43 @@ pub struct Mission {
     /// Name of the variant this mission was resolved to. Set by `for_seed`.
     #[serde(skip)]
     pub variant: Option<String>,
+    /// A fight for a sector instead of getting something out (M10).
+    #[serde(default)]
+    pub battle: Option<BattleSpec>,
+}
+
+/// What a battle mission is won by (M10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleGoal {
+    /// Clear the sector of fighting enemies and hold it for `hold_s`.
+    Take,
+    /// Still hold the sector when time runs out (or every attacker is beaten).
+    Hold,
+}
+
+/// A battle mission (M10): squads and enemy groups in range of each other
+/// fire, wear each other down and fall back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BattleSpec {
+    pub goal: BattleGoal,
+    pub sector: AreaSpec,
+    /// Take: how long a squad must stand in the cleared sector. Hold: how long
+    /// the enemy may stand in it alone before it is lost.
+    #[serde(default = "default_hold_s")]
+    pub hold_s: u64,
+    /// Groups this close exchange fire, in metres.
+    #[serde(default = "default_fire_range_m")]
+    pub fire_range_m: i64,
+}
+
+fn default_hold_s() -> u64 {
+    60
+}
+
+fn default_fire_range_m() -> i64 {
+    150
 }
 
 /// The radio net (DESIGN.md "Funk"): one channel, interference by distance,
@@ -249,6 +286,13 @@ pub struct EnemySpec {
     pub patrol: Vec<Point>,
     #[serde(default)]
     pub speed_mm_per_s: i64,
+    /// Waits this long before it starts moving (M10: attack waves).
+    #[serde(default)]
+    pub delay_s: u64,
+    /// Walks its patrol once and stays at the end instead of looping (M10:
+    /// an attack on the sector).
+    #[serde(default)]
+    pub assault: bool,
 }
 
 /// One informant tip.
@@ -375,10 +419,20 @@ pub struct SquadSpec {
     /// Added to the chance of a silent takedown by this squad, in percent.
     #[serde(default)]
     pub subdue_bonus_pct: i64,
+    /// Firepower in a battle at full strength (M10). Default 4, a rifle squad.
+    #[serde(default = "rifle_power")]
+    pub power: u32,
+    /// Fighting strength at the start, percent (M10: losses from earlier battles).
+    #[serde(default = "full")]
+    pub strength_pct: u32,
 }
 
 fn full() -> u32 {
     100
+}
+
+fn rifle_power() -> u32 {
+    4
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -529,6 +583,11 @@ impl Mission {
         }
         if self.buildings.iter().filter(|b| b.objective).count() > 1 {
             return Err("only one building can hold the objective".into());
+        }
+        if let Some(b) = &self.battle {
+            if b.sector.radius_m <= 0 || b.fire_range_m <= 0 {
+                return Err("a battle needs a sector and a fire range above 0".into());
+            }
         }
         if let Some(tutorial) = &self.tutorial {
             if self.text_key.is_none() {

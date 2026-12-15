@@ -134,10 +134,11 @@ impl App {
             return;
         };
         let verdict = session.verdict();
+        let strengths = session.squad_strengths();
         if let (Some(op), Some(campaign)) =
             (self.operation.take(), self.store.data.campaign.as_mut())
         {
-            campaign.finish(&op, &outcome, verdict);
+            campaign.finish(&op, &outcome, verdict, &strengths);
         }
     }
 
@@ -380,6 +381,19 @@ fn launch_operation(
     Ok(view)
 }
 
+/// Opens a battle the player commands (M10): the group takes the
+/// neighbouring cell or holds its ground. Fuel is paid when it starts.
+#[tauri::command]
+fn launch_battle(group: u32, target: Cell, state: State<'_, Shared>) -> Result<View, BridgeError> {
+    let mut app = lock(&state);
+    let op = app.campaign()?.prepare_battle(group, target)?;
+    let session = Session::new(OPERATION, op.mission.clone(), op.seed);
+    let view = session.view();
+    app.session = Some(session);
+    app.operation = Some(op);
+    Ok(view)
+}
+
 #[tauri::command]
 fn get_settings(state: State<'_, Shared>) -> Settings {
     lock(&state).store.data.settings.clone()
@@ -536,6 +550,7 @@ pub fn run() {
             attack,
             end_day,
             launch_operation,
+            launch_battle,
             quit
         ])
         .run(tauri::generate_context!())
@@ -600,6 +615,50 @@ mod tests {
             .count();
         assert_eq!(settled, 1, "settled once");
         assert!(c.group(group).unwrap().fought);
+        assert!(app.operation.is_none());
+    }
+
+    #[test]
+    fn a_commanded_battle_runs_through_the_session_and_is_settled() {
+        let mut campaign = Campaign::new(3);
+        let squads: Vec<String> = campaign.roster.iter().map(|u| u.callsign.clone()).collect();
+        let group = campaign.form_group(&squads).unwrap();
+        let target = campaign.region.outposts[0].cell;
+        campaign.groups[0].cell = campaign
+            .region
+            .neighbours(target)
+            .find(|&n| campaign.region.is_land(n))
+            .unwrap();
+        let op = campaign.prepare_battle(group, target).unwrap();
+        let mut app = App {
+            session: Some(Session::new(OPERATION, op.mission.clone(), op.seed)),
+            store: Store {
+                path: None,
+                data: SaveFile {
+                    campaign: Some(campaign),
+                    ..SaveFile::default()
+                },
+            },
+            first_seed: None,
+            custom: None,
+            operation: Some(op.clone()),
+        };
+        let session = app.session.as_mut().unwrap();
+        let plan = session.view().plan;
+        session.plan(Phase::Briefing, plan.clone()).unwrap();
+        session.start(plan, 4).unwrap();
+        app.campaign().unwrap().begin(&op);
+        // No orders: the squads stay at the start line until time runs out.
+        let session = app.session.as_mut().unwrap();
+        while session.outcome().is_none() {
+            session.tick();
+        }
+        app.settle_operation();
+        let c = app.store.data.campaign.as_ref().unwrap();
+        assert!(matches!(
+            c.log.last(),
+            Some(sim::LogEntry::Battle { won: false, .. })
+        ));
         assert!(app.operation.is_none());
     }
 

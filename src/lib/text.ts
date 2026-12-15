@@ -137,6 +137,22 @@ export function reportText(kind: ReportKind, gaps: Gap[] = [], tone: Tone = "cal
       return t("report.moving_on");
     case "unreadable":
       return t("report.unreadable");
+    case "under_fire":
+      return kind.data.contact === null
+        ? toned("report.under_fire", tone)
+        : toned("report.under_fire_from", tone, { id: `C${kind.data.contact}` });
+    case "casualties":
+      return toned("report.casualties", tone, { n: kind.data.strength });
+    case "falling_back":
+      return toned("report.falling_back", tone, { n: kind.data.strength });
+    case "out_of_action":
+      return toned("report.out_of_action", tone);
+    case "enemy_broken":
+      return toned("report.enemy_broken", tone, { id: `C${kind.data.contact}` });
+    case "enemy_destroyed":
+      return toned("report.enemy_destroyed", tone, { id: `C${kind.data.contact}` });
+    case "sector_clear":
+      return toned("report.sector_clear", tone);
   }
 }
 
@@ -150,6 +166,10 @@ export function isAlert(kind: ReportKind): boolean {
     kind.type === "drone_returning" ||
     kind.type === "say_again" ||
     kind.type === "confirm_order" ||
-    kind.type === "taking_cover"
+    kind.type === "taking_cover" ||
+    kind.type === "under_fire" ||
+    kind.type === "casualties" ||
+    kind.type === "falling_back" ||
+    kind.type === "out_of_action"
   );
 }

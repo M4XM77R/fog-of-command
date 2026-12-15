@@ -15,7 +15,8 @@ Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit le
 ## Struktur
 ```
 crates/sim/     reine Simulation, ohne Tauri- oder UI-Abhängigkeit
-                (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs, front.rs)
+                (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs, front.rs;
+                Gefechte: combat.rs, skirmish.rs)
 src-tauri/      Commands und Events, nur dünne Brücke
 src/            Svelte-UI
 missions/       Missionsdaten
@@ -46,6 +47,7 @@ scripts/install-launcher.sh                # Release bauen und Startmenü-Eintra
 cargo run -p sim --example campaign -- 42  # Kampagnen-Region eines Seeds als ASCII (--json: CampaignView)
 cargo test -p sim --test operations -- --ignored --nocapture   # Siegquote des Bots je Poststärke
 cargo test -p sim --lib front_balance -- --ignored --nocapture # Feldzug-Bilanz eines simplen Bots je Schwierigkeit
+cargo test -p sim --release --lib skirmish_balance -- --ignored --nocapture # Gefechts-Siegquote je Trupps/Stärke vs. angezeigte Chance
 scripts/install-launcher.sh --release      # neuestes GitHub-Release als AppImage installieren
 git tag vX.Y.Z && git push origin vX.Y.Z   # Release bauen lassen (GitHub Actions), Version vorher in tauri.conf.json, Cargo.toml, package.json anheben
 ```

@@ -12,10 +12,14 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
-use crate::campaign::{Campaign, CampaignError, LogEntry, mix};
+use crate::campaign::{Campaign, CampaignError, LogEntry, Operation, mix};
 use crate::catalog::{Facility, UnitClass};
+use crate::debrief::Outcome;
+use crate::debrief::Verdict;
+use crate::mission::BattleGoal;
 use crate::operation::RosterUnit;
 use crate::region::{Cell, OutpostKind, Region, STRONGHOLD_AFTER, Terrain};
+use crate::skirmish::{self, BattleSetup, FIGHTERS_PER_STRENGTH};
 
 /// Power of one point of outpost strength.
 pub const OUTPOST_POWER: u32 = 5;
@@ -23,10 +27,15 @@ pub const OUTPOST_POWER: u32 = 5;
 pub const RAIDER_POWER: u32 = 5;
 /// The base defends itself with this, plus per command post level, plus
 /// every group standing in it.
-pub const BASE_POWER: u32 = 20;
-pub const BASE_POWER_PER_LEVEL: u32 = 6;
+pub const BASE_POWER: u32 = 12;
+pub const BASE_POWER_PER_LEVEL: u32 = 4;
 /// A captured outpost keeps a small garrison that fights off raiders.
-pub const GARRISON_POWER: u32 = 10;
+pub const GARRISON_POWER: u32 = 4;
+/// Strength a unit gets back each dawn, percent: at the base (plus per field
+/// hospital level) and in the field.
+pub const HEAL_AT_BASE: u32 = 15;
+pub const HEAL_PER_HOSPITAL: u32 = 10;
+pub const HEAL_IN_FIELD: u32 = 5;
 /// The base repairs one lost defence every this many days.
 pub const REPAIR_EVERY: u32 = 7;
 /// Daily income per captured outpost, on top of the mandate.
@@ -140,13 +149,17 @@ pub enum BattleKind {
     Ambush,
 }
 
-/// Chance in percent that `attack` beats `defence`, kept between 10 and 90:
+/// Chance in percent that `attack` beats `defence`, kept between 5 and 95:
 /// nothing on the front is certain.
+///
+/// Squared, because battles in the simulation favour the stronger side more
+/// than a plain ratio would (M10): calibrated against `skirmish_balance`.
 pub fn chance(attack: u32, defence: u32) -> u8 {
-    if attack + defence == 0 {
+    let (a, d) = (u64::from(attack).pow(2), u64::from(defence).pow(2));
+    if a + d == 0 {
         return 50;
     }
-    (attack * 100 / (attack + defence)).clamp(10, 90) as u8
+    (a * 100 / (a + d)).clamp(5, 95) as u8
 }
 
 /// The defender's bonus for the ground, in percent.
@@ -304,8 +317,12 @@ impl Campaign {
         self.group_units(group).iter().map(|u| u.class).collect()
     }
 
+    /// Firepower of the group as it stands, losses counted.
     pub fn group_power(&self, group: &Group) -> u32 {
-        self.group_classes(group).iter().map(|c| c.power()).sum()
+        self.group_units(group)
+            .iter()
+            .map(|u| (u.class.power() * u32::from(u.strength)).div_ceil(100))
+            .sum()
     }
 
     pub fn group_moves(&self, group: &Group) -> u32 {
@@ -361,9 +378,92 @@ impl Campaign {
     }
 
     /// A deterministic roll from 0 to 99, a new one for every battle.
-    fn roll(&mut self) -> u32 {
+    /// A fresh seed for the next battle.
+    fn battle_seed(&mut self) -> u64 {
         self.battles += 1;
-        (mix(mix(self.seed, u64::from(self.day)), u64::from(self.battles)) % 100) as u32
+        mix(mix(self.seed, u64::from(self.day)), u64::from(self.battles))
+    }
+
+    /// What a battle at `cell` is made of (M10).
+    pub(crate) fn battle_setup(
+        &mut self,
+        goal: BattleGoal,
+        units: Vec<RosterUnit>,
+        strength: u8,
+        cell: Cell,
+    ) -> BattleSetup {
+        let outpost = (goal == BattleGoal::Take)
+            .then(|| self.hostile_outpost_at(cell))
+            .flatten()
+            .and_then(|o| self.region.outpost(o))
+            .map(|o| o.name.clone());
+        BattleSetup {
+            goal,
+            units,
+            fighters: u32::from(strength) * FIGHTERS_PER_STRENGTH,
+            terrain: self.region.at(cell),
+            outpost,
+            region: self.region.name.clone(),
+            seed: self.battle_seed(),
+        }
+    }
+
+    /// Fights a battle out in the simulation, without the player (M10).
+    /// Returns whether our side won.
+    fn fight(
+        &mut self,
+        goal: BattleGoal,
+        units: Vec<RosterUnit>,
+        strength: u8,
+        cell: Cell,
+    ) -> bool {
+        let setup = self.battle_setup(goal, units, strength, cell);
+        let result = skirmish::auto_resolve(&setup);
+        self.apply_losses(&setup.units, &result.strengths);
+        result.outcome == Outcome::Success
+    }
+
+    /// Writes battle losses back to the roster (`strengths` in the order of
+    /// `units`, percent): they stay until healed. A unit at 0 is gone; a
+    /// group left empty disbands. Units not on the roster (a garrison) are
+    /// ignored.
+    pub(crate) fn apply_losses(&mut self, units: &[RosterUnit], strengths: &[u32]) {
+        for (unit, &strength) in units.iter().zip(strengths) {
+            let Some(i) = self.roster.iter().position(|u| u.callsign == unit.callsign) else {
+                continue;
+            };
+            if strength == 0 {
+                let callsign = self.roster.remove(i).callsign;
+                for g in &mut self.groups {
+                    g.units.retain(|c| *c != callsign);
+                }
+                self.note(LogEntry::UnitLost {
+                    day: self.day,
+                    callsign,
+                });
+            } else {
+                self.roster[i].strength = strength.min(100) as u8;
+            }
+        }
+        self.groups.retain(|g| !g.units.is_empty());
+    }
+
+    /// Units heal at dawn: quickly at the base (more with a field hospital),
+    /// slowly in the field.
+    fn heal(&mut self) {
+        let at_base =
+            HEAL_AT_BASE + HEAL_PER_HOSPITAL * u32::from(self.level(Facility::FieldHospital));
+        let base = self.region.base;
+        for i in 0..self.roster.len() {
+            let callsign = &self.roster[i].callsign;
+            let in_field = self
+                .groups
+                .iter()
+                .any(|g| g.cell != base && g.units.contains(callsign));
+            let gain = if in_field { HEAL_IN_FIELD } else { at_base };
+            let u = &mut self.roster[i];
+            u.strength = (u32::from(u.strength) + gain).min(100) as u8;
+        }
     }
 
     /// Forms a group at the base from idle units.
@@ -487,43 +587,151 @@ impl Campaign {
         Err(CampaignError::NoTarget)
     }
 
-    /// Attacks a neighbouring outpost or raider band, auto-resolved. Costs the
-    /// group's fuel and ammunition. Returns whether the attack won.
-    pub fn attack(&mut self, id: u32, target: Cell) -> Result<bool, CampaignError> {
+    /// Checks an attack and what it costs. Returns the group's index.
+    fn check_attack(&self, id: u32, target: Cell) -> Result<(usize, u32), CampaignError> {
         self.check_running()?;
         let i = self.group_index(id)?;
-        let group = self.groups[i].clone();
-        self.check_target(&group, target)?;
-        let cost = self.group_sortie_cost(&group);
+        let group = &self.groups[i];
+        self.check_target(group, target)?;
+        let cost = self.group_sortie_cost(group);
         if self.credits < cost {
             return Err(CampaignError::NotEnoughCredits {
                 needed: cost,
                 have: self.credits,
             });
         }
+        Ok((i, cost))
+    }
+
+    /// Attacks a neighbouring outpost or raider band, auto-resolved in the
+    /// simulation. Costs the group's fuel and ammunition. Returns whether the
+    /// attack won.
+    pub fn attack(&mut self, id: u32, target: Cell) -> Result<bool, CampaignError> {
+        let (i, cost) = self.check_attack(id, target)?;
         self.credits -= cost;
-        let cover = cover_pct(self.region.at(target));
-        let power = self.group_power(&group);
-        let (defence, place, kind) = if let Some(oid) = self.hostile_outpost_at(target) {
-            let o = self
-                .region
-                .outpost(oid)
-                .ok_or(CampaignError::UnknownOutpost)?;
-            (
-                u32::from(o.strength) * OUTPOST_POWER * cover / 100,
-                Some(o.name.clone()),
-                BattleKind::Assault,
-            )
+        let (strength, _, _) = self.enemy_at(target)?;
+        let units = self.group_units(&self.groups[i].clone());
+        let won = self.fight(BattleGoal::Take, units, strength, target);
+        self.settle_attack(id, target, won, AUTO_REWARD_PCT)?;
+        Ok(won)
+    }
+
+    /// A battle the player commands (M10): the group takes the neighbouring
+    /// cell, or holds its own ground against a raider band when it stands on
+    /// the base or a captured outpost. Nothing is paid or rolled yet.
+    pub fn prepare_battle(&self, id: u32, target: Cell) -> Result<Operation, CampaignError> {
+        let (i, cost) = self.check_attack(id, target)?;
+        let group = &self.groups[i];
+        let (strength, place, _) = self.enemy_at(target)?;
+        let goal = self.battle_goal(group, target);
+        // The terrain of the ground fought over.
+        let ground = if goal == BattleGoal::Hold {
+            group.cell
         } else {
-            let r = self.raider_at(target).ok_or(CampaignError::NoTarget)?;
-            (
-                u32::from(self.raiders[r].strength) * RAIDER_POWER * cover / 100,
-                None,
-                BattleKind::Raid,
-            )
+            target
         };
-        let won = self.roll() < u32::from(chance(power, defence));
-        {
+        let seed = mix(
+            mix(self.seed, u64::from(self.day)),
+            u64::from(self.battles + 1),
+        );
+        let setup = BattleSetup {
+            goal,
+            units: self.group_units(group),
+            fighters: u32::from(strength) * FIGHTERS_PER_STRENGTH,
+            terrain: self.region.at(ground),
+            outpost: place,
+            region: self.region.name.clone(),
+            seed,
+        };
+        Ok(Operation {
+            outpost: self.hostile_outpost_at(target).unwrap_or(0),
+            group: Some(id),
+            codename: crate::operation::codename(seed).to_owned(),
+            units: setup.units.clone(),
+            sortie_cost: cost,
+            seed,
+            mission: skirmish::generate(&setup),
+            battle: Some(target),
+        })
+    }
+
+    /// Take the target, or hold: a raider band next to a group on the base or
+    /// a captured outpost is met there.
+    fn battle_goal(&self, group: &Group, target: Cell) -> BattleGoal {
+        let ours = group.cell == self.region.base
+            || self
+                .region
+                .outposts
+                .iter()
+                .any(|o| o.captured && o.cell == group.cell);
+        if ours && self.hostile_outpost_at(target).is_none() {
+            BattleGoal::Hold
+        } else {
+            BattleGoal::Take
+        }
+    }
+
+    /// A commanded battle starts: paid, counted, the group has acted.
+    pub(crate) fn begin_battle(&mut self, op: &Operation) {
+        self.credits = self.credits.saturating_sub(op.sortie_cost);
+        self.battles += 1;
+        if let Some(g) = self.groups.iter_mut().find(|g| Some(g.id) == op.group) {
+            g.moved = true;
+            g.fought = true;
+        }
+    }
+
+    /// A commanded battle is over. A won outpost pays by the verdict, but never
+    /// less than an auto-resolved one.
+    /// Called off, the group just pulls back: nothing is won or lost.
+    pub(crate) fn finish_battle(
+        &mut self,
+        op: &Operation,
+        outcome: &Outcome,
+        verdict: Option<Verdict>,
+    ) {
+        let (Some(target), Some(id)) = (op.battle, op.group) else {
+            return;
+        };
+        if *outcome == Outcome::Aborted {
+            let place = self.enemy_at(target).ok().and_then(|(_, place, _)| place);
+            self.note(LogEntry::CalledOff {
+                day: self.day,
+                group: id,
+                place,
+            });
+            // The group may be gone: every unit in it fell.
+            if let Ok(i) = self.group_index(id)
+                && self.battle_goal(&self.groups[i], target) == BattleGoal::Take
+            {
+                self.retreat(i);
+            }
+            return;
+        }
+        let won = *outcome == Outcome::Success;
+        let pct = match verdict {
+            Some(Verdict::Commendation) => 100,
+            Some(Verdict::Satisfactory) => 80,
+            _ => AUTO_REWARD_PCT,
+        };
+        // The target may be gone (a raider that moved on cannot): ignore errors.
+        let _ = self.settle_attack(id, target, won, pct);
+    }
+
+    /// Logs an attack and applies its result: a win takes the cell (and the
+    /// outpost, paying `reward_pct` of its reward), a loss reinforces the
+    /// outpost and the group falls back.
+    fn settle_attack(
+        &mut self,
+        id: u32,
+        target: Cell,
+        won: bool,
+        reward_pct: u32,
+    ) -> Result<(), CampaignError> {
+        let (_, place, kind) = self.enemy_at(target)?;
+        // Gone if every unit in it fell.
+        let i = self.group_index(id).ok();
+        if let Some(i) = i {
             let g = &mut self.groups[i];
             g.moved = true;
             g.fought = true;
@@ -540,13 +748,15 @@ impl Campaign {
                 let reward = self
                     .region
                     .outpost(oid)
-                    .map_or(0, |o| o.reward * AUTO_REWARD_PCT / 100);
+                    .map_or(0, |o| o.reward * reward_pct / 100);
                 self.credits += reward;
                 self.capture(oid);
             } else if let Some(r) = self.raider_at(target) {
                 self.raiders.remove(r);
             }
-            self.groups[i].cell = target;
+            if let Some(i) = i {
+                self.groups[i].cell = target;
+            }
             self.set_owner(target, Side::Player);
         } else {
             if let Some(oid) = self.hostile_outpost_at(target)
@@ -554,9 +764,29 @@ impl Campaign {
             {
                 o.reinforce();
             }
-            self.retreat(i);
+            if let Some(i) = i {
+                self.retreat(i);
+            }
         }
-        Ok(won)
+        Ok(())
+    }
+
+    /// The enemy at a target cell: its strength, the outpost's name, the kind
+    /// of battle.
+    pub(crate) fn enemy_at(
+        &self,
+        target: Cell,
+    ) -> Result<(u8, Option<String>, BattleKind), CampaignError> {
+        if let Some(oid) = self.hostile_outpost_at(target) {
+            let o = self
+                .region
+                .outpost(oid)
+                .ok_or(CampaignError::UnknownOutpost)?;
+            Ok((o.strength, Some(o.name.clone()), BattleKind::Assault))
+        } else {
+            let r = self.raider_at(target).ok_or(CampaignError::NoTarget)?;
+            Ok((self.raiders[r].strength, None, BattleKind::Raid))
+        }
     }
 
     /// An outpost falls to us: the ground around it follows.
@@ -621,6 +851,7 @@ impl Campaign {
         if self.day % REPAIR_EVERY == 0 {
             self.base_hp = (self.base_hp + 1).min(self.difficulty.base_hp());
         }
+        self.heal();
         let income = self.income();
         self.credits += income;
         self.day += 1;
@@ -671,9 +902,9 @@ impl Campaign {
             let Some(&step) = path(&self.region, &seen, raider.cell, goal).first() else {
                 continue;
             };
-            let attack = u32::from(raider.strength) * RAIDER_POWER;
             if step == base {
-                let held = self.roll() < u32::from(chance(self.base_power(), attack));
+                let guard = skirmish::garrison(self.base_power());
+                let held = self.fight(BattleGoal::Hold, guard, raider.strength, step);
                 if !held {
                     self.base_hp = self.base_hp.saturating_sub(1);
                 }
@@ -685,8 +916,8 @@ impl Campaign {
                 });
             } else if let Some(gi) = self.group_at(step) {
                 let group = self.groups[gi].clone();
-                let defence = self.group_power(&group) * cover_pct(self.region.at(step)) / 100;
-                let held = self.roll() < u32::from(chance(defence, attack));
+                let units = self.group_units(&group);
+                let held = self.fight(BattleGoal::Hold, units, raider.strength, step);
                 self.note(LogEntry::Battle {
                     day: self.day,
                     group: group.id,
@@ -696,7 +927,7 @@ impl Campaign {
                 });
                 if held {
                     self.raiders.remove(ri);
-                } else {
+                } else if let Ok(gi) = self.group_index(group.id) {
                     self.retreat(gi);
                 }
             } else if let Some(oi) = self
@@ -706,7 +937,8 @@ impl Campaign {
                 .position(|o| o.cell == step && o.captured)
             {
                 let cover = cover_pct(self.region.at(step));
-                let held = self.roll() < u32::from(chance(GARRISON_POWER * cover / 100, attack));
+                let guard = skirmish::garrison(GARRISON_POWER * cover / 100);
+                let held = self.fight(BattleGoal::Hold, guard, raider.strength, step);
                 self.raiders.remove(ri);
                 let o = &mut self.region.outposts[oi];
                 let name = o.name.clone();
@@ -835,6 +1067,7 @@ impl Campaign {
                                 outpost: self.hostile_outpost_at(c),
                                 chance_low,
                                 chance_high,
+                                hold: self.battle_goal(g, c) == BattleGoal::Hold,
                             }
                         })
                         .collect()
@@ -878,6 +1111,9 @@ pub struct TargetView {
     /// Chance to win in percent, from the strength estimate.
     pub chance_low: u8,
     pub chance_high: u8,
+    /// Commanded, this is a battle to hold the group's ground (M10), not to
+    /// take the target.
+    pub hold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1143,12 +1379,12 @@ mod tests {
         c.raiders.push(Raider {
             id: 99,
             cell: next,
-            strength: 2,
+            strength: 6,
         });
         c.end_day().unwrap();
         let back = c.region.outpost(o.id).unwrap();
         assert!(!back.captured);
-        assert_eq!(back.strength, 2);
+        assert_eq!(back.strength, 6);
         assert_eq!(c.owner_at(o.cell), Side::Enemy);
         assert!(matches!(
             c.log.iter().rev().nth(1),
@@ -1262,10 +1498,193 @@ mod tests {
         assert_eq!(op.group, Some(id));
         c.begin(&op);
         assert!(c.group(id).unwrap().fought);
-        c.finish(&op, &Outcome::Success, Some(Verdict::Commendation));
+        c.finish(&op, &Outcome::Success, Some(Verdict::Commendation), &[]);
         let cell = c.region.outpost(outpost).unwrap().cell;
         assert_eq!(c.group(id).unwrap().cell, cell);
         assert_eq!(c.owner_at(cell), Side::Player);
+    }
+
+    #[test]
+    fn a_commanded_assault_is_a_take_battle_paid_when_it_starts() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let (outpost, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        let target = c.region.outpost(outpost).unwrap().clone();
+        let credits = c.credits;
+        let op = c.prepare_battle(id, target.cell).unwrap();
+        assert_eq!(op.battle, Some(target.cell));
+        let battle = op.mission.battle.as_ref().unwrap();
+        assert_eq!(battle.goal, BattleGoal::Take);
+        assert_eq!(
+            op.mission.enemies.iter().map(|e| e.strength).sum::<u32>(),
+            u32::from(target.strength) * FIGHTERS_PER_STRENGTH
+        );
+        assert_eq!(c.credits, credits, "nothing paid before the start");
+        c.begin(&op);
+        assert_eq!(c.credits, credits - op.sortie_cost);
+        assert!(c.group(id).unwrap().fought);
+        c.finish(&op, &Outcome::Success, Some(Verdict::Commendation), &[]);
+        assert!(c.region.outpost(outpost).unwrap().captured);
+        assert_eq!(c.group(id).unwrap().cell, target.cell);
+        assert_eq!(c.credits, credits - op.sortie_cost + target.reward);
+    }
+
+    #[test]
+    fn a_lost_commanded_battle_reinforces_and_falls_back() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let (outpost, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        let target = c.region.outpost(outpost).unwrap().clone();
+        let op = c.prepare_battle(id, target.cell).unwrap();
+        c.begin(&op);
+        c.finish(
+            &op,
+            &Outcome::Failed {
+                reason: crate::debrief::FailReason::Overrun,
+            },
+            None,
+            &[],
+        );
+        let o = c.region.outpost(outpost).unwrap();
+        assert!(!o.captured);
+        assert_eq!(o.strength, (target.strength + 1).min(5));
+        assert!(matches!(
+            c.log.last(),
+            Some(LogEntry::Battle { won: false, .. })
+        ));
+    }
+
+    #[test]
+    fn a_group_at_the_base_holds_it_against_a_raider_band() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let next = c
+            .region
+            .neighbours(c.region.base)
+            .find(|&n| c.region.is_land(n))
+            .unwrap();
+        c.raiders.push(Raider {
+            id: 50,
+            cell: next,
+            strength: 2,
+        });
+        let op = c.prepare_battle(id, next).unwrap();
+        assert_eq!(op.mission.battle.as_ref().unwrap().goal, BattleGoal::Hold);
+        c.begin(&op);
+        c.finish(&op, &Outcome::Success, None, &[]);
+        assert!(c.raider_at(next).is_none(), "the band is beaten");
+    }
+
+    #[test]
+    fn auto_and_commanded_battles_share_the_seed() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let (_, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        let target = c.region.outposts[0].cell;
+        let op = c.prepare_battle(id, target).unwrap();
+        let (strength, _, _) = c.enemy_at(target).unwrap();
+        let setup = c.battle_setup(
+            BattleGoal::Take,
+            c.group_units(&c.groups[0].clone()),
+            strength,
+            target,
+        );
+        assert_eq!(setup.seed, op.seed);
+    }
+
+    #[test]
+    fn calling_a_battle_off_changes_nothing_but_the_groups_place() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let (outpost, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        let target = c.region.outpost(outpost).unwrap().clone();
+        let op = c.prepare_battle(id, target.cell).unwrap();
+        c.begin(&op);
+        c.finish(&op, &Outcome::Aborted, None, &[]);
+        let o = c.region.outpost(outpost).unwrap();
+        assert_eq!(o.strength, target.strength, "not reinforced");
+        assert!(!o.captured);
+        assert!(matches!(c.log.last(), Some(LogEntry::CalledOff { .. })));
+        assert!(
+            !c.log.iter().any(|e| matches!(e, LogEntry::Battle { .. })),
+            "no lost battle on the record"
+        );
+    }
+
+    #[test]
+    fn losses_stay_with_the_units_and_cut_the_groups_power() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&rifles(&c)).unwrap();
+        let (outpost, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        let full = c.group_power(&c.groups[0]);
+        let target = c.region.outpost(outpost).unwrap().cell;
+        let op = c.prepare_battle(id, target).unwrap();
+        c.begin(&op);
+        c.finish(&op, &Outcome::Success, None, &[50, 80]);
+        let strengths: Vec<u8> = c.roster.iter().map(|u| u.strength).collect();
+        assert_eq!(strengths, vec![50, 80]);
+        assert!(c.group_power(&c.groups[0]) < full);
+        // The next battle starts with what is left.
+        let squads =
+            skirmish::generate(&c.battle_setup(BattleGoal::Take, c.roster.clone(), 1, target))
+                .squads;
+        assert_eq!(squads[0].strength_pct, 50);
+    }
+
+    #[test]
+    fn a_unit_wiped_out_is_gone_and_an_empty_group_disbands() {
+        let mut c = Campaign::new(7);
+        let first = c.roster[0].callsign.clone();
+        let id = c.form_group(std::slice::from_ref(&first)).unwrap();
+        let units = c.roster.clone();
+        c.apply_losses(&units, &[0, 60]);
+        assert!(c.roster.iter().all(|u| u.callsign != first));
+        assert!(c.group(id).is_none());
+        assert!(
+            c.log
+                .iter()
+                .any(|e| matches!(e, LogEntry::UnitLost { callsign, .. } if *callsign == first))
+        );
+        assert_eq!(c.roster[0].strength, 60);
+    }
+
+    #[test]
+    fn units_heal_faster_at_the_base_and_with_a_hospital() {
+        let mut c = Campaign::new(7);
+        let id = c.form_group(&[c.roster[0].callsign.clone()]).unwrap();
+        let (_, beside) = beside_first_outpost(&c);
+        c.groups[0].cell = beside;
+        c.raiders.clear();
+        for u in &mut c.roster {
+            u.strength = 50;
+        }
+        c.heal();
+        assert_eq!(
+            c.roster[0].strength as u32,
+            50 + HEAL_IN_FIELD,
+            "in the field"
+        );
+        assert_eq!(
+            c.roster[1].strength as u32,
+            50 + HEAL_AT_BASE,
+            "at the base"
+        );
+        c.facilities.insert(Facility::FieldHospital, 1);
+        c.heal();
+        assert_eq!(
+            c.roster[1].strength as u32,
+            50 + 2 * HEAL_AT_BASE + HEAL_PER_HOSPITAL
+        );
+        for _ in 0..20 {
+            c.heal();
+        }
+        assert!(c.roster.iter().all(|u| u.strength == 100));
+        assert!(c.group(id).is_some());
     }
 
     #[test]

@@ -39,7 +39,12 @@
         <span class="kind">{t(`kind.${unit.kind}`)}</span>
       </span>
       <StatusBadge status={unit.status} />
-      {#if unit.compromised}
+      {#if picture.briefing.battle && unit.kind === "squad"}
+        <span class="line strength" class:alert={unit.strength < 50}>
+          <span class="bar"><span style="width: {unit.strength}%"></span></span>
+          <span class="mono">{unit.strength === 0 ? t("units.out_of_action") : t("units.strength", { n: unit.strength })}</span>
+        </span>
+      {:else if unit.compromised}
         <span class="line alert">⚠ {t("units.compromised")}</span>
       {/if}
       {#if unit.escorting}
@@ -148,5 +153,25 @@
     border-color: var(--unknown);
     color: var(--unknown);
     font-size: 12px;
+  }
+  .strength {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+  }
+  .bar {
+    flex: 1;
+    height: 4px;
+    background: var(--line, #333);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--own);
+  }
+  .strength.alert .bar span {
+    background: var(--enemy);
   }
 </style>

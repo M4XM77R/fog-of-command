@@ -36,3 +36,7 @@ Ideen außerhalb des aktuellen Meilensteins. Nicht bauen, nur sammeln.
 - Front: Marschkosten nach Gelände (Berge langsamer, Straßen schneller).
 - Front: Ergebnis eines Auto-Gefechts als kurzes Funk-Popup statt nur im Logbuch.
 - Updates: Release-Notizen aus STATUS.md automatisch ins GitHub-Release schreiben.
+- Gefechte: Ersatz für verlorene Einheiten günstiger nachkaufen, Veteranen behalten Erfahrung.
+- Gefechte: Räuberangriff auf die Basis mitten im „End day“ selbst führen (Tag unterbrechen).
+- Gefechte: Befehle „Feuer einstellen“ / „Halten bis Befehl“, Unterstützung durch Panzer als Feuerbasis.
+- Gefechte: Siegchance aus mehreren Sim-Läufen statt Formel.

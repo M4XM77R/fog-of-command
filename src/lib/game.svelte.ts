@@ -5,6 +5,7 @@ import {
   buildFacility,
   closeMission,
   getCampaign,
+  launchBattle,
   launchOperation,
   attack,
   disbandGroup,
@@ -299,10 +300,19 @@ class Game {
 
   /** Generates the operation and opens its briefing. */
   async launch(group: number, outpost: number): Promise<void> {
+    return this.openCampaignMission(() => launchOperation(group, outpost));
+  }
+
+  /** Generates a commanded battle (M10) and opens its briefing. */
+  async battle(group: number, target: Cell): Promise<void> {
+    return this.openCampaignMission(() => launchBattle(group, target));
+  }
+
+  private async openCampaignMission(load: () => Promise<View>): Promise<void> {
     this.menuOpen = false;
     this.helpOpen = false;
     try {
-      this.apply(await launchOperation(group, outpost));
+      this.apply(await load());
       this.campaignError = null;
       this.error = null;
       this.screen = "mission";

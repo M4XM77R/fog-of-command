@@ -133,6 +133,17 @@ pub struct Briefing {
     pub dead_zones: Vec<Area>,
     /// Takedowns allowed (M7): the rules and how close a squad must be.
     pub subdue: Option<SubdueBrief>,
+    /// The sector to take or hold (M10).
+    pub battle: Option<BattleBrief>,
+}
+
+/// What the player is told about a battle (M10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BattleBrief {
+    pub goal: crate::mission::BattleGoal,
+    pub sector: Area,
+    pub hold: Tick,
+    pub fire_range: i64,
 }
 
 /// What the player knows about takedowns: part of the rules of engagement.
@@ -211,6 +222,8 @@ impl Briefing {
                     received: Tick(0),
                     lost: None,
                     detained: None,
+                    broken: None,
+                    destroyed: None,
                 }),
                 IntelClaim::ObjectiveIn { building } => objective_tips.push(ObjectiveTip {
                     id,
@@ -258,6 +271,12 @@ impl Briefing {
             subdue: mission.subdue.as_ref().map(|s| SubdueBrief {
                 rules: s.rules,
                 range: s.range_m * 1000,
+            }),
+            battle: mission.battle.as_ref().map(|b| BattleBrief {
+                goal: b.goal,
+                sector: Area::from_spec(&b.sector),
+                hold: Tick::from_secs(b.hold_s),
+                fire_range: b.fire_range_m * 1000,
             }),
         }
     }
@@ -342,6 +361,10 @@ pub struct ContactEntry {
     /// Set when a squad reported it subdued (M7): the tick of that report.
     /// Whether that is true, only the debrief tells.
     pub detained: Option<Tick>,
+    /// Reported broken and running (M10).
+    pub broken: Option<Tick>,
+    /// Reported destroyed (M10).
+    pub destroyed: Option<Tick>,
 }
 
 /// The latest report about a building.
@@ -463,6 +486,10 @@ pub struct UnitPicture {
     pub estimate: Estimate,
     /// Control's last call to this unit and what became of it.
     pub last_order: Option<OrderStatus>,
+    /// Fighting strength in percent as last reported (M10).
+    pub strength: u32,
+    #[serde(skip)]
+    start: Pos,
     #[serde(skip)]
     halted: bool,
     #[serde(skip)]
@@ -544,6 +571,8 @@ impl PlayerPicture {
                         radius: 0,
                     },
                     last_order: None,
+                    strength: 100,
+                    start: u.start,
                     halted: false,
                     securing: false,
                     subduing: false,
@@ -703,6 +732,8 @@ impl PlayerPicture {
                     received: report.received,
                     lost: None,
                     detained: None,
+                    broken: existing.and_then(|i| self.contacts[i].broken),
+                    destroyed: existing.and_then(|i| self.contacts[i].destroyed),
                 };
                 match existing {
                     Some(i) => self.contacts[i] = entry,
@@ -719,6 +750,17 @@ impl PlayerPicture {
                 let id = format!("C{contact}");
                 if let Some(entry) = self.contacts.iter_mut().find(|c| c.id == id) {
                     entry.detained = Some(report.tick);
+                }
+            }
+            ReportKind::EnemyBroken { contact } | ReportKind::EnemyDestroyed { contact } => {
+                let id = format!("C{contact}");
+                let destroyed = matches!(report.kind, ReportKind::EnemyDestroyed { .. });
+                if let Some(entry) = self.contacts.iter_mut().find(|c| c.id == id) {
+                    if destroyed {
+                        entry.destroyed = Some(report.tick);
+                    } else {
+                        entry.broken = Some(report.tick);
+                    }
                 }
             }
             ReportKind::Building {
@@ -972,7 +1014,26 @@ impl UnitPicture {
             }
             ReportKind::TakingCover { .. } => self.halted = true,
             ReportKind::MovingOn => self.halted = false,
-            ReportKind::Contact { .. }
+            ReportKind::Casualties { strength } => self.strength = *strength,
+            ReportKind::FallingBack { strength } => {
+                self.strength = *strength;
+                self.halted = false;
+                let start = Waypoint {
+                    name: "Start".into(),
+                    pos: self.start,
+                };
+                self.start(&Action::SetRoute(vec![start]));
+            }
+            ReportKind::OutOfAction => {
+                self.strength = 0;
+                self.halted = true;
+                self.remaining_route.clear();
+            }
+            ReportKind::UnderFire { .. }
+            | ReportKind::EnemyBroken { .. }
+            | ReportKind::EnemyDestroyed { .. }
+            | ReportKind::SectorClear
+            | ReportKind::Contact { .. }
             | ReportKind::ContactLost { .. }
             | ReportKind::PhaseLine { .. }
             | ReportKind::Building { .. }
@@ -1336,17 +1397,17 @@ mod tests {
                 r#""units":[{"callsign":"Eagle","kind":"squad","start":{"x":0,"y":0},"experience":"regular","class":null}],"#,
                 r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0}}],"phase_lines":[],"no_go_zones":[],"exfil":null,"#,
                 r#""intel":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"#,
-                r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null}],"#,
-                r#""objective_tips":[],"drone_time":0,"radio_net":false,"dead_zones":[],"subdue":null},"#,
+                r#""strength":3,"reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null,"broken":null,"destroyed":null}],"#,
+                r#""objective_tips":[],"drone_time":0,"radio_net":false,"dead_zones":[],"subdue":null,"battle":null},"#,
                 r#""units":[{"callsign":"Eagle","kind":"squad","ordered_route":[{"name":"Blue","pos":{"x":5000,"y":0}}],"#,
                 r#""remaining_route":[],"last_position":{"tick":50,"pos":{"x":5000,"y":0}},"reached":["Blue"],"#,
                 r#""status":"moving","waiting":[],"fallback":[],"pace":"fast","on_contact":"continue","#,
                 r#""compromised":false,"escorting":false,"launched":null,"#,
-                r#""estimate":{"pos":{"x":0,"y":0},"radius":0},"last_order":null}],"#,
+                r#""estimate":{"pos":{"x":0,"y":0},"radius":0},"last_order":null,"strength":100}],"#,
                 r#""contacts":[{"id":"INF1","source":{"type":"informant"},"pos":{"x":9000,"y":9000},"strength":3,"#,
-                r#""reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null},"#,
+                r#""reliability":"probable","uncertainty":10000,"observed":-600,"received":0,"lost":null,"detained":null,"broken":null,"destroyed":null},"#,
                 r#"{"id":"C1","source":{"type":"unit","callsign":"Eagle"},"pos":{"x":7000,"y":0},"strength":null,"#,
-                r#""reliability":"unclear","uncertainty":25000,"observed":60,"received":60,"lost":70,"detained":null}],"#,
+                r#""reliability":"unclear","uncertainty":25000,"observed":60,"received":60,"lost":70,"detained":null,"broken":null,"destroyed":null}],"#,
                 r#""buildings":[{"name":"Barn","pos":{"x":9000,"y":0},"report":null}],"objective_secured":false,"channel":{"on_air":null,"outbox":[]}}"#
             )
         );

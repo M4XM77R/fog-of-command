@@ -23,6 +23,7 @@ const STREAM_MARCH: u64 = 0;
 const STREAM_RADIO: u64 = 1;
 const STREAM_SPOTTING: u64 = 2;
 const STREAM_GARBLE: u64 = 3;
+const STREAM_COMBAT: u64 = 4;
 
 fn rng(seed: u64, stream: u64) -> ChaCha8Rng {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -48,6 +49,8 @@ pub struct Simulation {
     spot_rng: ChaCha8Rng,
     /// Interference on the channel.
     garble_rng: ChaCha8Rng,
+    /// How each combat round goes (M10).
+    combat_rng: ChaCha8Rng,
     pending: VecDeque<ScheduledCommand>,
     /// Per unit: reports sent but not yet on the channel (or, without a
     /// channel, not yet received), in order. `received` holds the tick they are ready.
@@ -102,6 +105,7 @@ impl Simulation {
             radio_rng: rng(seed, STREAM_RADIO),
             spot_rng: rng(seed, STREAM_SPOTTING),
             garble_rng: rng(seed, STREAM_GARBLE),
+            combat_rng: rng(seed, STREAM_COMBAT),
             pending: commands.into(),
             radio_delay: mission.radio_delay(),
             channel: mission.radio.as_ref().map(|_| Channel::default()),
@@ -221,6 +225,7 @@ impl Simulation {
         out.extend(self.world.detect(now));
         out.extend(self.world.resolve_securing(now));
         out.extend(self.world.resolve_subdue(now, &mut self.rng));
+        out.extend(self.world.resolve_combat(now, &mut self.combat_rng));
         if !alarm_before && self.world.alarm.is_some() {
             self.history.mark(now, MarkerKind::Alarm, None);
         }
@@ -529,6 +534,8 @@ impl Simulation {
             }
         } else if all_out {
             Outcome::Aborted
+        } else if let Some(outcome) = world.battle_outcome(elapsed, limit) {
+            outcome
         } else if limit.0 > 0 && elapsed >= limit {
             Outcome::Failed {
                 reason: FailReason::Dawn,
@@ -769,6 +776,8 @@ mod tests {
                 .map(|&(x_m, y_m)| Point { x_m, y_m })
                 .collect(),
             speed_mm_per_s: 1000,
+            delay_s: 0,
+            assault: false,
         }
     }
 

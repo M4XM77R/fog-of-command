@@ -34,6 +34,12 @@
   {#if contact.detained !== null}
     <p class="lost mono">{t("contact.detained", { time: clock(contact.detained) })}</p>
   {/if}
+  {#if contact.broken !== null}
+    <p class="lost mono">{t("contact.broken", { time: clock(contact.broken) })}</p>
+  {/if}
+  {#if contact.destroyed !== null}
+    <p class="lost mono">{t("contact.destroyed", { time: clock(contact.destroyed) })}</p>
+  {/if}
   <button onclick={onclose}>{t("contact.close")}</button>
 </div>
 

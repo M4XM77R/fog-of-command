@@ -113,6 +113,10 @@
       ...extent.map((p) => [p.x, p.y, 0] as [number, number, number]),
     ];
     if (briefing.exfil) pts.push([briefing.exfil.centre.x, briefing.exfil.centre.y, briefing.exfil.radius]);
+    if (briefing.battle) {
+      const b = briefing.battle.sector;
+      pts.push([b.centre.x, b.centre.y, b.radius + briefing.battle.fire_range]);
+    }
     // Small test missions: include the planned and ordered routes too.
     for (const s of plan?.squads ?? []) for (const w of s.route) pts.push([w.pos.x, w.pos.y, 0]);
     for (const u of picture?.units ?? []) for (const w of u.ordered_route) pts.push([w.pos.x, w.pos.y, 0]);
@@ -251,6 +255,16 @@
       </g>
     {/each}
 
+    {#if briefing.battle}
+      {@const b = briefing.battle.sector}
+      <g class="sector {briefing.battle.goal}">
+        <circle cx={sx(b.centre)} cy={sy(b.centre)} r={metres(b.radius)} />
+        <text x={sx(b.centre)} y={sy(b.centre) - metres(b.radius) - u * 0.6} font-size={u * 1.2} text-anchor="middle"
+          >{t("map.sector", { name: b.name })}</text
+        >
+      </g>
+    {/if}
+
     {#if briefing.exfil}
       {@const e = briefing.exfil}
       <g class="exfil">
@@ -345,7 +359,7 @@
         <g
           class="contact {c.reliability}"
           class:lost={c.lost !== null}
-          class:detained={c.detained !== null}
+          class:detained={c.detained !== null || c.broken !== null || c.destroyed !== null}
           class:informant={c.source.type === "informant"}
           class:selected={c.id === selectedContact}
           opacity={fade(time - c.observed)}
@@ -370,7 +384,11 @@
             <path class="mark" d="M0 {-u * 1.3} L{u * 1.3} 0 L0 {u * 1.3} L{-u * 1.3} 0 Z" />
           {/if}
           <text class="label" x={u * 1.8} y={u * 0.4} font-size={u * 1.1}>
-            {c.detained !== null
+            {c.destroyed !== null
+              ? t("map.destroyed", { id: c.id })
+              : c.broken !== null
+                ? t("map.broken", { id: c.id })
+                : c.detained !== null
               ? t("map.detained", { id: c.id })
               : t("map.contact_label", { id: c.id, age: age(time - c.observed) })}
           </text>
@@ -547,6 +565,20 @@
   }
   .truth-enemy.detained {
     opacity: 0.5;
+  }
+  .sector circle {
+    fill: color-mix(in srgb, var(--enemy) 7%, transparent);
+    stroke: var(--enemy);
+    stroke-width: 1.5;
+  }
+  .sector.hold circle {
+    fill: color-mix(in srgb, var(--own) 8%, transparent);
+    stroke: var(--own);
+  }
+  .sector text {
+    fill: var(--text-dim);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
   .exfil circle {
     fill: color-mix(in srgb, var(--civilian) 8%, transparent);

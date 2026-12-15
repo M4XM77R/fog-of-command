@@ -142,6 +142,17 @@ pub enum LogEntry {
     Lost {
         day: u32,
     },
+    /// A unit was wiped out in battle and is gone (M10).
+    UnitLost {
+        day: u32,
+        callsign: String,
+    },
+    /// The player called a battle off: the group pulled back (M10).
+    CalledOff {
+        day: u32,
+        group: u32,
+        place: Option<String>,
+    },
 }
 
 /// An operation the player launched: the mission plus what it needs to
@@ -157,6 +168,8 @@ pub struct Operation {
     /// Seed of the simulation (picks where the objective really is).
     pub seed: u64,
     pub mission: Mission,
+    /// A commanded battle against this cell (M10) instead of a covert operation.
+    pub battle: Option<Cell>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,10 +239,7 @@ impl Campaign {
         };
         for _ in 0..2 {
             let callsign = c.next_callsign(UnitClass::Rifle);
-            c.roster.push(RosterUnit {
-                callsign,
-                class: UnitClass::Rifle,
-            });
+            c.roster.push(RosterUnit::new(callsign, UnitClass::Rifle));
         }
         c
     }
@@ -313,10 +323,7 @@ impl Campaign {
         }
         self.pay(class.cost())?;
         let callsign = self.next_callsign(class);
-        self.roster.push(RosterUnit {
-            callsign: callsign.clone(),
-            class,
-        });
+        self.roster.push(RosterUnit::new(callsign.clone(), class));
         self.note(LogEntry::Recruited {
             day: self.day,
             callsign: callsign.clone(),
@@ -387,6 +394,7 @@ impl Campaign {
             sortie_cost,
             seed: mix(layout, 1),
             mission,
+            battle: None,
         })
     }
 
@@ -413,6 +421,10 @@ impl Campaign {
     /// The mission starts: fuel and ammunition are spent, the attempt counts,
     /// the group has acted for today.
     pub fn begin(&mut self, op: &Operation) {
+        if op.battle.is_some() {
+            self.begin_battle(op);
+            return;
+        }
         self.credits = self.credits.saturating_sub(op.sortie_cost);
         if let Some(o) = self.region.outpost_mut(op.outpost) {
             o.attempts += 1;
@@ -426,7 +438,20 @@ impl Campaign {
     /// Settles a finished operation. Success captures the outpost, pays by
     /// verdict and moves the group in; a failure lets the enemy reinforce and
     /// the group falls back; an abort changes nothing. The day goes on.
-    pub fn finish(&mut self, op: &Operation, outcome: &Outcome, verdict: Option<Verdict>) {
+    /// `strengths`: each of `op.units`' fighting strength at the end, in
+    /// percent, for a battle (empty: no losses).
+    pub fn finish(
+        &mut self,
+        op: &Operation,
+        outcome: &Outcome,
+        verdict: Option<Verdict>,
+        strengths: &[u32],
+    ) {
+        if op.battle.is_some() {
+            self.apply_losses(&op.units, strengths);
+            self.finish_battle(op, outcome, verdict);
+            return;
+        }
         let result = match outcome {
             Outcome::Success => OperationResult::Success,
             Outcome::Aborted => OperationResult::Aborted,
@@ -781,6 +806,7 @@ mod tests {
                 reason: FailReason::Dawn,
             },
             Some(Verdict::Inquiry),
+            &[],
         );
         let o = c.region.outpost(id).unwrap();
         assert_eq!(o.strength, (before + 1).min(5));
@@ -792,7 +818,7 @@ mod tests {
         assert_ne!(op2.mission, op.mission, "a new attempt, a new layout");
         c.begin(&op2);
         let credits = c.credits;
-        c.finish(&op2, &Outcome::Success, Some(Verdict::Satisfactory));
+        c.finish(&op2, &Outcome::Success, Some(Verdict::Satisfactory), &[]);
         assert!(c.region.outpost(id).unwrap().captured);
         assert_eq!(c.credits, credits + reward * 75 / 100);
         assert_eq!(c.prepare(id, &squads), Err(CampaignError::Captured));
@@ -806,7 +832,7 @@ mod tests {
             let id = first_open(&c);
             let op = c.prepare(id, &squads).unwrap();
             c.begin(&op);
-            c.finish(&op, &Outcome::Success, Some(Verdict::Commendation));
+            c.finish(&op, &Outcome::Success, Some(Verdict::Commendation), &[]);
         }
         let view = c.view();
         assert!(
@@ -818,7 +844,7 @@ mod tests {
             let id = first_open(&c);
             let op = c.prepare(id, &squads).unwrap();
             c.begin(&op);
-            c.finish(&op, &Outcome::Success, Some(Verdict::Commendation));
+            c.finish(&op, &Outcome::Success, Some(Verdict::Commendation), &[]);
         }
         assert!(matches!(c.log.last(), Some(LogEntry::Won { .. })));
         assert!(c.view().won);

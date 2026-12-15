@@ -102,12 +102,25 @@ Die Kampagne ist ein Feldzug in Runden: Lantern stabilisiert die Region gegen Mi
 
 - **Gebiet:** Jedes Landfeld gehört uns, der Miliz oder niemandem. Start: Umgebung der Basis unser, Umgebung der Posten ihres. Die Karte zeigt die Front (gelb) dort, wo unser Gebiet an ihres stößt. Nur die größte Landmasse bleibt, damit alles erreichbar ist.
 - **Kampfgruppen:** bis zu Gefechtsstand+1 Gruppen, je bis zu so viele Einheiten wie Einsatzplätze. Gebildet und aufgelöst nur in der Basis. Eine Gruppe marschiert pro Tag so weit wie ihre langsamste Einheit (Schützen, Boot, Panzer 2 Felder, Aufklärer und Radpanzer 3, Luftlandetrupp 4), nicht durch Posten oder Räuber. Durchquerte Felder werden unser. Danach kann sie noch einmal angreifen.
-- **Angriff** auf einen Nachbarposten oder sichtbare Räuber: **automatisch** (Kraftvergleich, Siegchance zwischen 10 und 90 %, Gelände hilft dem Verteidiger: Wald und Hügel +25 %, Berge +50 %) oder bei Posten **selbst geführt** als generierter Einsatz. Beides kostet Treibstoff. Sieg: Posten genommen, Umgebung wird unser, Gruppe rückt ein. Niederlage: Posten verstärkt, Gruppe weicht ein Feld Richtung Basis.
+- **Angriff** auf einen Nachbarposten oder sichtbare Räuber: **automatisch** (ab M10 in der Sim ausgekämpft, siehe „Gefechte“; die angezeigte Siegchance ist eine Schätzung zwischen 5 und 95 %, Gelände hilft dem Verteidiger: Wald und Hügel +25 %, Berge +50 %), **selbst geführt** als Gefecht (ab M10) oder bei Posten als verdeckter Nachteinsatz (M8). Beides kostet Treibstoff. Sieg: Posten genommen, Umgebung wird unser, Gruppe rückt ein. Niederlage: Posten verstärkt, Gruppe weicht ein Feld Richtung Basis.
 - **Miliz:** Ab Tag 3 schickt alle paar Tage ein Posten eine Räuberbande los (Höchstzahl je Schwierigkeit). Räuber ziehen ein Feld pro Tag zum nächsten unbewachten genommenen Posten oder zur Basis und machen Felder wieder zu ihrem Gebiet. Eine Gruppe im Weg wird angegriffen. Ein genommener Posten hat eine kleine Besatzung, die verlieren kann; dann ist er wieder feindlich.
-- **Basis:** verteidigt sich mit 20 + 6 pro Gefechtsstand-Stufe plus allen Gruppen darin. Jeder Durchbruch kostet eine Verteidigung (leicht 4, normal 3, schwer 2), jede Woche wird eine repariert. Bei 0 fällt die Basis: Kampagne verloren.
+- **Basis:** verteidigt sich mit 12 + 4 pro Gefechtsstand-Stufe (als Schützentrupps im Halte-Gefecht). Jeder Durchbruch kostet eine Verteidigung (leicht 4, normal 3, schwer 2), jede Woche wird eine repariert. Bei 0 fällt die Basis: Kampagne verloren.
 - **Nebel:** Räuber sieht man nur in Sichtweite (Basis 2 Felder, Gruppen 2, mit Aufklärer 3, genommene Posten 1; Radar +1 auf alles), ihre Stärke nur mit Radar. Die Siegchance zeigt die UI als Spanne aus der Schätzung.
 - **Spielstand:** Kampagnen älterer Versionen werden verworfen (`CAMPAIGN_VERSION`), Einstellungen bleiben.
 - **Updates:** Das Spiel prüft beim Start GitHub-Releases (signiert) und bietet „Update and restart“ an.
+
+## Gefechte (ab M10)
+Offene Kämpfe um einen Sektor, gespielt per Funk wie jeder Einsatz, aber ohne Tarnung.
+
+- **Modell:** Alle 2 s schießen Gruppen in 150 m Reichweite aufeinander (jede auf den nächsten Gegner). Trupps haben Stärke in Prozent und Feuerkraft nach Klasse (Schützen 4, Aufklärer 3, Radpanzer 6, Panzer 10, Luftlande 6, Boot 4), Milizgruppen eine Zahl Kämpfer. Schaden mit Würfelglück je Runde und einer Tagesform beider Seiten je Gefecht.
+- **Rückzug:** Ein Trupp unter 40 % weicht von selbst zum Start, bei 0 % ist er ausgefallen. Eine Milizgruppe bricht bei 20–70 % ihrer Kämpfer (je Gruppe gewürfelt) und flieht.
+- **Deckung:** Miliz nahe Gebäuden oder Gelände (Posten, Wald, Hügel, Berge) nimmt 70 % Schaden; Trupps, die stehen, 80 %; Verteidiger im eigenen Sektor 85 %.
+- **Sektor nehmen:** Sieg, wenn ein Trupp 30 s im Sektor steht und dort kein kämpfender Gegner mehr ist. Zeitlimit 15 min.
+- **Sektor halten:** Angreifer kommen in Wellen (20 s Abstand). Sieg nach 7 min oder wenn alle Angreifer geschlagen sind. Steht der Gegner 30 s allein im Sektor, ist er verloren.
+- **Abbruch:** Codewort „Abort“ holt alle zum Sammelpunkt. Kein Sieg, keine Niederlage: der Gegner wird nicht verstärkt, die Gruppe weicht beim Angriff ein Feld zurück. Erlittene Verluste bleiben.
+- **Verluste bleiben:** Jede Einheit trägt ihre Stärke (Prozent) aus jedem Gefecht mit, auch aus Auto-Gefechten. Feuerkraft der Gruppe und Siegchance sinken mit. Bei 0 % ist die Einheit verloren; eine leere Gruppe löst sich auf. Heilung bei Tagesanbruch: in der Basis (auch in einer Gruppe dort) 15 % plus 10 % je Lazarett-Stufe, im Feld 5 %.
+- **Bewertung:** Auftrag, eigene Leute (Reststärke im Schnitt: ab 70 % gut, ab 40 % teils) und beim Nehmen die Zeit.
+- **Front:** „Assault“ (Posten), „Engage“ (Räuber im Feld) oder „Hold“ (Räuber neben einer Gruppe auf Basis oder genommenem Posten) öffnet ein Gefecht. Auto-Gefechte, Räuberangriffe auf Basis, Gruppen und Besatzungen laufen über dieselbe Sim mit einem einfachen Bot im Schnelldurchlauf. Je Stärkepunkt 6 Milizkämpfer. Sieg selbst geführt zahlt je Urteil 60–100 % der Belohnung.
 
 ## Nicht im ersten Release
 Multiplayer, Spracherkennung, 3D, Missionseditor, KI-generierte Funksprüche.

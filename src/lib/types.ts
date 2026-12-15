@@ -98,7 +98,14 @@ export type ReportKind =
   | { type: "sitrep"; data: { pos: Pos; moving: boolean; escorting: boolean } }
   | { type: "taking_cover"; data: { contact: number } }
   | { type: "moving_on" }
-  | { type: "unreadable" };
+  | { type: "unreadable" }
+  | { type: "under_fire"; data: { contact: number | null } }
+  | { type: "casualties"; data: { strength: number } }
+  | { type: "falling_back"; data: { strength: number } }
+  | { type: "out_of_action" }
+  | { type: "enemy_broken"; data: { contact: number } }
+  | { type: "enemy_destroyed"; data: { contact: number } }
+  | { type: "sector_clear" };
 
 /** How the sender sounds (from their stress; the number itself is never sent). */
 export type Tone = "calm" | "tense" | "shaken";
@@ -139,6 +146,10 @@ export interface ContactEntry {
   lost: Tick | null;
   /** Tick a squad reported it subdued (M7). May be wrong. */
   detained: Tick | null;
+  /** Tick it was reported broken and running (M10). */
+  broken: Tick | null;
+  /** Tick it was reported destroyed (M10). */
+  destroyed: Tick | null;
 }
 
 export interface Area {
@@ -192,6 +203,17 @@ export interface Briefing {
   dead_zones: Area[];
   /** Takedowns allowed (M7). `range` in mm. */
   subdue: { rules: SubdueRules; range: number } | null;
+  /** M10: the sector to take or hold. */
+  battle: BattleBrief | null;
+}
+
+export type BattleGoal = "take" | "hold";
+
+export interface BattleBrief {
+  goal: BattleGoal;
+  sector: Area;
+  hold: Tick;
+  fire_range: number;
 }
 
 export type ReportedStatus =
@@ -229,6 +251,8 @@ export interface UnitPicture {
   estimate: Estimate;
   /** Control's last call to this unit and what became of it. */
   last_order: OrderStatus | null;
+  /** Fighting strength in percent, as last reported (M10). */
+  strength: number;
 }
 
 export type OrderState = "waiting" | "sent" | "acknowledged" | "say_again" | "confirm" | "no_ack" | "withdrawn";
@@ -319,7 +343,7 @@ export interface ReconMenu {
 export type Outcome =
   | { type: "success" }
   | { type: "aborted" }
-  | { type: "failed"; reason: "dawn" | "objective_moved" };
+  | { type: "failed"; reason: "dawn" | "objective_moved" | "overrun" | "sector_lost" };
 
 export type Criterion = "mission" | "own_people" | "civilians" | "rules" | "time";
 export type Grade = "good" | "partial" | "bad";
@@ -330,7 +354,8 @@ export type Detail =
   | { type: "civilians"; endangered: boolean }
   | { type: "violations"; count: number }
   | { type: "time_left"; left: Tick }
-  | { type: "dawn" };
+  | { type: "dawn" }
+  | { type: "casualties"; strength: number };
 
 export interface Grading {
   criterion: Criterion;
@@ -355,9 +380,12 @@ export interface Debrief {
     contacts: string[];
     detained: boolean;
     escaped: number;
+    /** M10: fighters left, and whether it broke. */
+    left: number;
+    broken: boolean;
   }[];
   buildings: { name: string; pos: Pos; civilians: number; guards: number; objective: boolean }[];
-  units: { callsign: string; pos: Pos; compromised: boolean }[];
+  units: { callsign: string; pos: Pos; compromised: boolean; strength: number }[];
   intel: { id: string; correct: boolean }[];
   takedowns: Takedown[];
   /** How the night was set up. */
@@ -581,6 +609,8 @@ export interface RecruitView {
 export interface RosterUnit {
   callsign: string;
   class: UnitClass;
+  /** Fighting strength in percent (M10): battle losses stay until healed. */
+  strength: number;
 }
 
 export interface OutpostView {
@@ -619,7 +649,9 @@ export type LogEntry =
   | { type: "retaken"; day: number; outpost: string }
   | { type: "held"; day: number; outpost: string }
   | { type: "dawn"; day: number; income: number }
-  | { type: "lost"; day: number };
+  | { type: "lost"; day: number }
+  | { type: "unit_lost"; day: number; callsign: string }
+  | { type: "called_off"; day: number; group: number; place: string | null };
 
 /** Something a group can attack from where it stands. */
 export interface TargetView {
@@ -628,6 +660,8 @@ export interface TargetView {
   outpost: number | null;
   chance_low: number;
   chance_high: number;
+  /** Commanded, the group holds its own ground against the band (M10). */
+  hold: boolean;
 }
 
 export interface GroupView {

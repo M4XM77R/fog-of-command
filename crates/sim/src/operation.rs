@@ -29,6 +29,24 @@ const STREAM_OPERATION: u64 = 22;
 pub struct RosterUnit {
     pub callsign: String,
     pub class: UnitClass,
+    /// Fighting strength in percent (M10): losses stay until healed.
+    #[serde(default = "full_strength")]
+    pub strength: u8,
+}
+
+fn full_strength() -> u8 {
+    100
+}
+
+impl RosterUnit {
+    /// A new unit at full strength.
+    pub fn new(callsign: impl Into<String>, class: UnitClass) -> Self {
+        Self {
+            callsign: callsign.into(),
+            class,
+            strength: 100,
+        }
+    }
 }
 
 /// What the base adds to every operation, by facility level.
@@ -184,6 +202,8 @@ pub fn generate(
         start: checkpoint,
         patrol: Vec::new(),
         speed_mm_per_s: 0,
+        delay_s: 0,
+        assault: false,
     }];
     let inner = ring(roll(&mut rng, 85, 105), roll(&mut rng, 0, 3));
     shared.push(EnemySpec {
@@ -192,6 +212,8 @@ pub fn generate(
         start: inner[0],
         patrol: inner[1..].to_vec(),
         speed_mm_per_s: 700,
+        delay_s: 0,
+        assault: false,
     });
     if s >= 3 {
         let outer = ring(roll(&mut rng, 135, 160), roll(&mut rng, 0, 3));
@@ -201,6 +223,8 @@ pub fn generate(
             start: outer[0],
             patrol: outer[1..].to_vec(),
             speed_mm_per_s: 600,
+            delay_s: 0,
+            assault: false,
         });
     }
     if s >= 5 {
@@ -210,6 +234,8 @@ pub fn generate(
             start: along(80, side * 25),
             patrol: Vec::new(),
             speed_mm_per_s: 0,
+            delay_s: 0,
+            assault: false,
         });
     }
 
@@ -232,6 +258,8 @@ pub fn generate(
             start: at(obj, roll(&mut rng, -12, 12), roll(&mut rng, 8, 14)),
             patrol: Vec::new(),
             speed_mm_per_s: 0,
+            delay_s: 0,
+            assault: false,
         }];
         if s >= 4 {
             enemies.push(EnemySpec {
@@ -240,6 +268,8 @@ pub fn generate(
                 start: at(empty, 10, -10),
                 patrol: Vec::new(),
                 speed_mm_per_s: 0,
+                delay_s: 0,
+                assault: false,
             });
         }
         enemies.extend(shared.iter().cloned());
@@ -359,6 +389,8 @@ pub fn generate(
                 class: Some(u.class),
                 signature_pct: st.signature_pct,
                 subdue_bonus_pct: st.subdue_bonus_pct,
+                power: u.class.power(),
+                strength_pct: 100,
             }
         })
         .collect();
@@ -488,6 +520,7 @@ pub fn generate(
         fixed_seed: None,
         next_mission: None,
         variant: None,
+        battle: None,
     }
 }
 
@@ -500,10 +533,7 @@ mod tests {
         classes
             .iter()
             .enumerate()
-            .map(|(i, &class)| RosterUnit {
-                callsign: format!("U{i}"),
-                class,
-            })
+            .map(|(i, &class)| RosterUnit::new(format!("U{i}"), class))
             .collect()
     }
 

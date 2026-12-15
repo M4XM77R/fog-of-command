@@ -101,3 +101,7 @@ export const endDay = (): Promise<CampaignView> => invoke<CampaignView>("end_day
 /** A group's operation against the outpost next to it, opened at its briefing. */
 export const launchOperation = (group: number, outpost: number): Promise<View> =>
   invoke<View>("launch_operation", { group, outpost });
+
+/** A battle the group fights under the player's command (M10), opened at its briefing. */
+export const launchBattle = (group: number, target: Cell): Promise<View> =>
+  invoke<View>("launch_battle", { group, target });
