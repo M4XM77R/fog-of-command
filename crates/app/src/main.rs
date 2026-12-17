@@ -1,6 +1,8 @@
 //! Fog of Command, native: Bevy draws the map, egui the menus, radio log and
 //! orders. The game itself lives in `crates/game` and `crates/sim`; this crate
 //! only shows it (architecture rule 3).
+// Release builds on Windows open no console window next to the game.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod map;
 mod menu;
