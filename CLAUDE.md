@@ -5,19 +5,20 @@
 Spielregeln, Umfang und Optik stehen in `DESIGN.md`. Vor jeder Feature-Arbeit lesen.
 
 ## Stack
-- Desktop-App mit **Tauri 2**
-- Backend und Simulation: **Rust**
-- Frontend: **Svelte + TypeScript**
-- Karte: SVG
+- Umbau läuft (Plan: N1–N4): native App mit **Bevy 0.20** + **bevy_egui** in `crates/app`. Bevy zeichnet die Karte (Gizmos, Meshes), egui Menüs, Listen, Funklog und Beschriftung.
+- Bis N4 parallel: alte Desktop-App mit **Tauri 2** + **Svelte/TypeScript** (Karte als SVG). Beide teilen `crates/game`.
+- Simulation: **Rust** (`crates/sim`)
 - Missionen: JSON-Dateien in `missions/`, im Spiel registriert in `src-tauri/src/lib.rs` (`MISSIONS`). Kampagnen-Einsätze erzeugt `crates/sim/src/operation.rs` als `Mission`-Daten.
 - Spielstand: Einstellungen, Fortschritt und die laufende Kampagne, `save.json` im App-Datenordner (Linux: `~/.local/share/local.fogofcommand.app/`)
 
 ## Struktur
 ```
 crates/sim/     reine Simulation, ohne Tauri- oder UI-Abhängigkeit
+crates/game/    offene Mission, Kampagne, Spielstand: die Brücke ohne UI (Session, Store, Game)
+crates/app/     native App (Bevy + egui): main, menu, mission, map, text, theme
                 (Kampagne: catalog.rs, region.rs, operation.rs, campaign.rs, front.rs;
                 Gefechte: combat.rs, skirmish.rs)
-src-tauri/      Commands und Events, nur dünne Brücke
+src-tauri/      Tauri-Commands, ruft nur `game::Game` auf (fliegt in N4 raus)
 src/            Svelte-UI
 missions/       Missionsdaten
 ```
@@ -35,6 +36,7 @@ Nach dem Anlegen des Projekts hier eintragen und aktuell halten.
 cargo test --workspace
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+cargo run -p fog-of-command                # native App (Bevy); FOG_SEED und FOG_MISSION wie bei Tauri
 cargo run -p sim --example run -- <seed> [mission.json]   # Terminal-Runner, z. B. Seed 42
 cargo run -p sim --features truth-dump --example run -- 42 --truth   # plus Wahrheit vs. Lagebild
 cargo clippy -p sim --all-targets --all-features -- -D warnings   # prüft auch truth-dump
@@ -52,7 +54,7 @@ scripts/install-launcher.sh --release      # neuestes GitHub-Release als AppImag
 git tag vX.Y.Z && git push origin vX.Y.Z   # Release bauen lassen (GitHub Actions), Version vorher in tauri.conf.json, Cargo.toml, package.json anheben
 ```
 Updates: Repo https://github.com/M4XM77R/fog-of-command (öffentlich). Der Updater-Signierschlüssel liegt in `~/.tauri/fog-of-command.key` und als Secret `TAURI_SIGNING_PRIVATE_KEY`, nie im Repo.
-Voraussetzung: Rust 1.85 oder neuer (Edition 2024), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
+Voraussetzung: Rust 1.97.1 oder neuer (Edition 2024, Bevy 0.20), Node 20 oder neuer, Tauri-Systempakete (Linux: `libwebkit2gtk-4.1-dev` u. a., siehe https://v2.tauri.app/start/prerequisites/).
 Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in `Cargo.lock` passen.
 
 ## Arbeitsweise
@@ -60,6 +62,7 @@ Die npm-Pakete `@tauri-apps/*` müssen in Major/Minor zur Rust-Crate `tauri` in 
 - Immer nur den aktuellen Meilenstein aus `DESIGN.md` bauen. Ideen darüber hinaus in `IDEAS.md` notieren.
 - Jede Regel in `crates/sim` bekommt einen Test.
 - "Fertig" heißt: Tests, Clippy, Format und `npm run check` laufen fehlerfrei.
+- Texte der nativen App kommen bis N4 aus `src/lib/i18n/en.json` (per `include_str!`), danach aus `crates/app/assets/`.
 - Neue Abhängigkeiten vorher begründen.
 - Ich lerne Rust: neue Konzepte (Ownership, Traits, Lifetimes) beim ersten Auftauchen in 2 bis 3 Sätzen erklären.
 - Bei Unklarheiten im Design nachfragen, nichts erfinden.

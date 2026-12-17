@@ -95,7 +95,7 @@ fn play(mission: &Mission, seed: u64) -> Run {
                     OrderState::NoAck | OrderState::SayAgain | OrderState::Confirm
                 )
             });
-        if next.is_none() && lost && sim.tick().0 % 300 == 0 {
+        if next.is_none() && lost && sim.tick().0.is_multiple_of(300) {
             next = last.clone();
         }
         if let Some(c) = next {

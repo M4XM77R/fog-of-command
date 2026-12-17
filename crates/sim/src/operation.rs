@@ -517,6 +517,8 @@ pub fn generate(
         alarm_detect_bonus_pct: 50,
         variants,
         tutorial: None,
+        // Squads weave about 35° off the line (dead reckoning gets a real spread).
+        squad_sway_pct: 70,
         fixed_seed: None,
         next_mission: None,
         variant: None,

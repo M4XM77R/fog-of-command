@@ -2,7 +2,7 @@
 name = "sim"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.97.1"
 description = "Deterministic simulation core, free of Tauri and UI dependencies."
 publish = false
 

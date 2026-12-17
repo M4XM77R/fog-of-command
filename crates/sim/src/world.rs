@@ -163,6 +163,12 @@ pub(crate) struct Sighting {
     pub last_reliability: Reliability,
 }
 
+/// Squads weave (see `Unit::sway_step`): at most `Mission::squad_sway_pct`
+/// of the step sideways, changing by up to step / this each tick,
+const SWAY_NOISE_DIV: i64 = 5;
+/// and losing 1 / this of it each tick (pull back to the line).
+const SWAY_PULL: i64 = 16;
+
 /// A squad, the drone or the observation post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Unit {
@@ -177,6 +183,11 @@ pub(crate) struct Unit {
     speed: i64,
     /// Maximum speed deviation in mm per tick.
     jitter: i64,
+    /// Sideways drift in mm per tick, squads only: they never march a ruler
+    /// line, they weave. Changes a little every tick (see `sway_step`).
+    sway: i64,
+    /// Most sideways drift, in percent of the step (`Mission::squad_sway_pct`).
+    sway_max_pct: i64,
     /// Sight range in mm. 0: sees nothing.
     spot_range: i64,
     /// Best reliability this unit can report (a drone at night: `Probable`).
@@ -251,6 +262,8 @@ impl WorldState {
             halted: false,
             speed: 0,
             jitter: 0,
+            sway: 0,
+            sway_max_pct: 0,
             spot_range: 0,
             best: Reliability::Confirmed,
             delayed: true,
@@ -304,6 +317,7 @@ impl WorldState {
             unit.route = p.route.clone();
             unit.speed = spec.speed_mm_per_s / per_tick;
             unit.jitter = (spec.speed_jitter_mm_per_s / per_tick).max(0);
+            unit.sway_max_pct = mission.squad_sway_pct.clamp(0, 90);
             unit.spot_range = spec.spot_range_m.max(0) * 1000;
             unit.pace = p.pace;
             unit.on_contact = p.on_contact;
@@ -477,7 +491,7 @@ impl WorldState {
                 let calm = spec.calm_per_10s * POINT / (10 * Tick::PER_SECOND as u32);
                 unit.stress = unit.stress.saturating_sub(calm);
             }
-            if now.0 > 0 && now.0 % Tick::from_secs(60).0 == 0 {
+            if now.0 > 0 && now.0.is_multiple_of(Tick::from_secs(60).0) {
                 unit.trust = (unit.trust + TRUST_PER_MIN).min(TRUST_START);
             }
             if unit.pinned && unit.stress < TENSE * POINT {
@@ -511,10 +525,11 @@ impl WorldState {
         }
         // Trust belongs to the human side of the squads: only with a stress model.
         let human = self.stress.is_some() && self.units[unit].kind == UnitKind::Squad;
-        if on.is_none() && human {
-            if let Some(doubt) = self.doubts(now, unit, &action) {
-                return vec![doubt];
-            }
+        if on.is_none()
+            && human
+            && let Some(doubt) = self.doubts(now, unit, &action)
+        {
+            return vec![doubt];
         }
         let mut out = vec![ReportKind::Acknowledged {
             action: action.kind(),
@@ -701,7 +716,9 @@ impl WorldState {
     }
 
     /// Moves every unit one tick: squads march, the drone flies and burns flight time.
-    pub fn advance_units(&mut self, rng: &mut ChaCha8Rng) -> Outbox {
+    /// `sway` drives the squads' weaving, on its own stream so it never shifts
+    /// the marching speeds.
+    pub fn advance_units(&mut self, rng: &mut ChaCha8Rng, sway: &mut ChaCha8Rng) -> Outbox {
         let mut out = Outbox::new();
         for i in 0..self.units.len() {
             let unit = &mut self.units[i];
@@ -727,7 +744,7 @@ impl WorldState {
                             continue;
                         }
                         let step = unit.speed_this_tick(rng);
-                        for r in unit.step(step) {
+                        for r in unit.sway_step(step, sway) {
                             out.push((i, r));
                         }
                     }
@@ -880,7 +897,8 @@ impl WorldState {
                 match tone {
                     Tone::Calm => {}
                     Tone::Tense => {
-                        if reliability != Reliability::Confirmed && rng.next_u32() % 2 == 0 {
+                        if reliability != Reliability::Confirmed && rng.next_u32().is_multiple_of(2)
+                        {
                             strength = None;
                         }
                     }
@@ -1470,6 +1488,35 @@ impl Unit {
             Pace::Quiet => speed * 7 / 10,
             Pace::Fast => speed,
         }
+    }
+
+    /// Like `step`, but weaving: `step` mm towards the waypoint plus a sideways
+    /// drift of up to `sway_max_pct` of that (70 %: about 35°), which wanders from tick to tick
+    /// and is pulled back to the line. Close to the waypoint the drift shrinks,
+    /// so the squad still gets there. Progress along the route is the same as
+    /// a straight march: the player's dead reckoning stays unbiased.
+    fn sway_step(&mut self, step: i64, rng: &mut ChaCha8Rng) -> Vec<ReportKind> {
+        if self.sway_max_pct == 0 {
+            return self.step(step);
+        }
+        let limit = step * self.sway_max_pct / 100;
+        let noise = (step / SWAY_NOISE_DIV).max(1);
+        let draw = i64::from(rng.next_u32()) % (2 * noise + 1) - noise;
+        self.sway = (self.sway - self.sway / SWAY_PULL + draw).clamp(-limit, limit);
+        let Some(target) = self.target().map(|w| w.pos) else {
+            return Vec::new();
+        };
+        let dist = self.pos.distance_to(target);
+        if dist <= step || dist == 0 {
+            return self.step(step);
+        }
+        let side = self.sway.clamp(-dist / 3, dist / 3);
+        let (dx, dy) = (target.x - self.pos.x, target.y - self.pos.y);
+        self.pos = Pos::new(
+            self.pos.x + (dx * step - dy * side) / dist,
+            self.pos.y + (dy * step + dx * side) / dist,
+        );
+        Vec::new()
     }
 
     /// Moves up to `step` mm along the route. Returns what happened, in order.

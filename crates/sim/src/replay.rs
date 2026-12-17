@@ -74,7 +74,7 @@ impl Replay {
         let mut sim = Simulation::new(mission, seed, plan, commands);
         let mut snapshots = Vec::new();
         loop {
-            if sim.tick().0 % SNAPSHOT_EVERY.0 == 0 {
+            if sim.tick().0.is_multiple_of(SNAPSHOT_EVERY.0) {
                 snapshots.push(sim.clone());
             }
             if sim.outcome().is_some() {

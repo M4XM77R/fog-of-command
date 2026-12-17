@@ -95,6 +95,11 @@ pub struct Mission {
     /// Training steps (M6). Only the training mission has them.
     #[serde(default)]
     pub tutorial: Option<TutorialSpec>,
+    /// How much squads weave off the straight line: the most they drift
+    /// sideways, in percent of their step (70: about 35°). 0: ruler-straight
+    /// (test missions).
+    #[serde(default)]
+    pub squad_sway_pct: i64,
     /// Always played with this seed (training: the same run every time).
     #[serde(default)]
     pub fixed_seed: Option<u64>,
@@ -575,19 +580,19 @@ impl Mission {
             }
         }
         for tip in &self.intel {
-            if let IntelClaim::ObjectiveIn { building } = &tip.says {
-                if !buildings.contains(building) {
-                    return Err(format!("intel names unknown building {building:?}"));
-                }
+            if let IntelClaim::ObjectiveIn { building } = &tip.says
+                && !buildings.contains(building)
+            {
+                return Err(format!("intel names unknown building {building:?}"));
             }
         }
         if self.buildings.iter().filter(|b| b.objective).count() > 1 {
             return Err("only one building can hold the objective".into());
         }
-        if let Some(b) = &self.battle {
-            if b.sector.radius_m <= 0 || b.fire_range_m <= 0 {
-                return Err("a battle needs a sector and a fire range above 0".into());
-            }
+        if let Some(b) = &self.battle
+            && (b.sector.radius_m <= 0 || b.fire_range_m <= 0)
+        {
+            return Err("a battle needs a sector and a fire range above 0".into());
         }
         if let Some(tutorial) = &self.tutorial {
             if self.text_key.is_none() {

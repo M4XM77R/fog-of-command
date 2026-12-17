@@ -848,7 +848,7 @@ impl Campaign {
             return Ok(());
         }
         self.spawn_raider();
-        if self.day % REPAIR_EVERY == 0 {
+        if self.day.is_multiple_of(REPAIR_EVERY) {
             self.base_hp = (self.base_hp + 1).min(self.difficulty.base_hp());
         }
         self.heal();
@@ -971,7 +971,7 @@ impl Campaign {
     fn spawn_raider(&mut self) {
         let d = self.difficulty;
         if self.day < RAIDS_FROM_DAY
-            || self.day % d.raid_every() != 0
+            || !self.day.is_multiple_of(d.raid_every())
             || self.raiders.len() >= d.raid_cap()
         {
             return;
@@ -1775,11 +1775,11 @@ mod balance {
                 let _ = c.form_group(&idle[..n]);
             }
             for g in c.view().groups {
-                if let Some(t) = g.targets.iter().max_by_key(|t| t.chance_low) {
-                    if t.chance_low + t.chance_high >= 90 || t.outpost.is_none() {
-                        let _ = c.attack(g.id, t.cell);
-                        continue;
-                    }
+                if let Some(t) = g.targets.iter().max_by_key(|t| t.chance_low)
+                    && (t.chance_low + t.chance_high >= 90 || t.outpost.is_none())
+                {
+                    let _ = c.attack(g.id, t.cell);
+                    continue;
                 }
                 let goal = c
                     .region
@@ -1794,10 +1794,10 @@ mod balance {
                 if let (Some(goal), true) = (goal, g.power >= 8) {
                     let seen = bfs(&c.region, goal, |x| c.region.is_land(x));
                     let d = |x: &Cell| seen[c.region.index(*x)].map_or(u32::MAX, |(d, _)| d);
-                    if let Some(to) = g.reach.iter().min_by_key(|x| (d(x), x.y, x.x)) {
-                        if d(to) < d(&g.cell) {
-                            let _ = c.move_group(g.id, *to);
-                        }
+                    if let Some(to) = g.reach.iter().min_by_key(|x| (d(x), x.y, x.x))
+                        && d(to) < d(&g.cell)
+                    {
+                        let _ = c.move_group(g.id, *to);
                     }
                 }
             }

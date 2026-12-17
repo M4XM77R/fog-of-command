@@ -118,7 +118,7 @@ impl WorldState {
         let Some(battle) = self.battle.clone() else {
             return out;
         };
-        if now.0 == 0 || now.0 % ROUND.0 != 0 {
+        if now.0 == 0 || !now.0.is_multiple_of(ROUND.0) {
             return out;
         }
         let form = match battle.form {

@@ -787,5 +787,8 @@
   "log.called_off": "Day {day}: Group {group} calls off the fight at {place} and pulls back.",
   "log.the_band": "the band",
   "front.strength": "{n} %",
-  "front.heal_hint": "Losses heal at dawn: 15 % a day at the base (+10 % per field hospital), 5 % in the field."
+  "front.heal_hint": "Losses heal at dawn: 15 % a day at the base (+10 % per field hospital), 5 % in the field.",
+  "menu.native_later": "back in a later build",
+  "menu.native_plan_later": "Native build: recon and plan editing come next. The suggested plan is used.",
+  "menu.native_debrief_later": "Native build: the full debrief with replay comes next."
 }

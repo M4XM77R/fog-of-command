@@ -71,10 +71,14 @@ Auftrag erfüllt, eigene Leute sicher, Zivilisten geschützt, Einsatzregeln eing
 | M8 | Kampagne mit Basisbau, Region und Einsätzen aus dem Seed | Neue Kampagne starten, Basis ausbauen, Einheiten kaufen, generierte Einsätze spielen, bis alle Außenposten genommen sind |
 | M9 | Front und Gegenangriffe | Kampfgruppen ziehen auf der Karte, die Front verschiebt sich, Miliz schlägt zurück; Gefechte automatisch oder selbst geführt; Kampagne kann gewonnen und verloren werden |
 | M10 | Gefechte selbst führen | Gefechtseinsätze (Sektor nehmen/halten) mit abstraktem Abnutzungskampf; Auto-Gefechte über dieselbe Sim |
-| M11 | Nachschub | Treibstoff und Munition als Vorräte neben Credits |
-| M12 | Veteranen | Einheiten sammeln Erfahrung, können ausfallen |
-| M13 | Luft und See | steuerbare Luft- und Seeeinheiten |
-| M14 | Wetter, Tag/Nacht, sichtbarer Basisbau | |
+| M11 | Vorlagen und Ausrüstung (Start nach N3) | Zwei unterschiedlich ausgerüstete Verbände kämpfen und marschieren messbar anders (noch ohne Klettern) |
+| M12 | Seile und Höhe | Ein Seiltrupp nimmt eine Festung über die Mauer, der Bot schafft das schneller als ohne Seile (braucht Mauern und Wegfindung) |
+| M13 | Nachschub und Depots | Ein abgeschnittener Verband wird spürbar schwächer, ein Vorwärtsdepot ist eine echte Entscheidung |
+| M14 | Konfliktkarte Valdora | Ein Konflikt über mehrere Bezirke ist von Anfang bis Ende spielbar |
+| M15 | Miliz mit Plan | Die Miliz findet eine schwache Stelle, und man hätte es vorher ahnen können |
+| M16 | Veteranen | Einheiten sammeln Erfahrung, können ausfallen |
+| M17 | Luft und See | steuerbare Luft- und Seeeinheiten |
+| M18 | Wetter, Tag/Nacht, sichtbarer Basisbau | |
 
 ## Rahmen und Story (ab M6)
 Fiktives Bergland **Valdora**, elf Monate nach einem Waffenstillstand; Schmugglernetze füllen die Lücke. Der Spieler ist die neue Einsatzleitung ("Control") der **Task Unit Lantern**, einer kleinen Rettungseinheit unter internationalem Mandat. Truppführer: Sgt. Ida Brandt (Eagle, erfahren), Cpl. Theo Lindqvist (Viper, frisch). Ausbilder: Maj. Okoro, Rufname "Range". Ablauf: Intro → Training "Dry Run" (endet mit "This is real") → "Nightlight" → Epilog je Ergebnis. Die Story-Einsätze sind frei wählbar, nichts wird freigeschaltet. Die Kampagne (M8) ist ein eigener Modus daneben. Ton: nüchtern, ohne Heldenpathos.
@@ -121,6 +125,18 @@ Offene Kämpfe um einen Sektor, gespielt per Funk wie jeder Einsatz, aber ohne T
 - **Verluste bleiben:** Jede Einheit trägt ihre Stärke (Prozent) aus jedem Gefecht mit, auch aus Auto-Gefechten. Feuerkraft der Gruppe und Siegchance sinken mit. Bei 0 % ist die Einheit verloren; eine leere Gruppe löst sich auf. Heilung bei Tagesanbruch: in der Basis (auch in einer Gruppe dort) 15 % plus 10 % je Lazarett-Stufe, im Feld 5 %.
 - **Bewertung:** Auftrag, eigene Leute (Reststärke im Schnitt: ab 70 % gut, ab 40 % teils) und beim Nehmen die Zeit.
 - **Front:** „Assault“ (Posten), „Engage“ (Räuber im Feld) oder „Hold“ (Räuber neben einer Gruppe auf Basis oder genommenem Posten) öffnet ein Gefecht. Auto-Gefechte, Räuberangriffe auf Basis, Gruppen und Besatzungen laufen über dieselbe Sim mit einem einfachen Bot im Schnelldurchlauf. Je Stärkepunkt 6 Milizkämpfer. Sieg selbst geführt zahlt je Urteil 60–100 % der Belohnung.
+
+## Konflikt (ab M11)
+Aus dem Feldzug in einer Region wird der ganze Konflikt um Valdora. Bewusst klein: ein Abend pro Konflikt, keine Produktionsketten. Zwei Ebenen bleiben: Konfliktkarte in Tageszügen, Gefecht in Echtzeit mit Pause. Gesamtplan: https://claude.ai/artifact/4WG5CSrsuUiLjkHBN8o5Bf (von Max freigegeben 2026-12-16).
+
+- **Konfliktkarte:** eine Karte, etwa 36 × 24 Felder, 6 bis 8 Bezirke mit Hauptort. Kontrolle = Hauptort plus Mehrheit der Felder. Die bisherige Region wird zum ersten Bezirk. Alles läuft gleichzeitig, ein Zug ist ein Tag. Verbände können Mehrtagesaufträge bekommen („Halte Pass“).
+- **Vorlagen und Ausrüstung:** Trupp = Klasse + Ausrüstung. Zwei Plätze pro Infanterietrupp, einer pro Fahrzeug. Vorlagen („Sturmtrupp = Schützen + Seile + Sprengmittel“) werden einmal gebaut und beliebig oft aufgestellt, solange das Lager reicht. Umrüsten nur in Basis oder Depot. Zuerst: Seile, Sprengmittel, Funkgerät-Reserve, Sanitätsset; später Nachtsicht, Panzerabwehr, Kleindrohne.
+- **Ausrüstung wirkt auf beiden Ebenen.** Seile: im Gefecht Mauern überwinden, auf Dächer (Sicht und Deckung), abseilen; dauert und ist laut. Auf der Karte: weniger Mauerbonus für Posten mit Mauer, +1 Feld Marsch in Berg und Hügel. Werte stehen in einer Katalogdatei, die Wirkung ist Code mit Test.
+- **Lager und Werkstatt:** Ausrüstung wird gekauft oder in einer Werkstatt pro Tag hergestellt. Ein ausgefallener Trupp verliert seine Ausrüstung, Beute kann ins Lager.
+- **Nachschub:** Credits, Treibstoff, Munition, Ausrüstung. Versorgt ist ein Verband mit einer Kette eigener Felder zu Basis oder Depot; abgeschnitten verliert er täglich Munition und Kampfkraft. Vorwärtsdepots in Bezirkshauptorten. Bezirke liefern Erträge je nach Art.
+- **Nebel:** Milizverbände nur in Sichtweite, Stärke als Spanne. Miliz-Offensiven (ab M15) kündigen sich nur über Indizien an. Bezirke ohne eigene Präsenz zeigen den letzten Stand mit Datum.
+- **Mandat:** zweiter Wert neben Geld. Verluste, Zivilschäden, Regelverstöße senken es, gehaltene Bezirke heben es. Mandat 0 oder Fall der Hauptbasis: verloren. Sieg: Miliz verliert ihren letzten Bezirk oder Mandat erfüllt (z. B. 5 von 7 Bezirken 10 Tage halten).
+- **Technik:** `conflict.rs` über `front.rs`, `loadout.rs` mit `Equipment`-Enum, `ConflictView` statt `CampaignView`, neue `CAMPAIGN_VERSION`. UI nur in der Bevy-App.
 
 ## Nicht im ersten Release
 Multiplayer, Spracherkennung, 3D, Missionseditor, KI-generierte Funksprüche.

@@ -163,10 +163,8 @@ fn play(seed: u64) -> Run {
             .first()
             .and_then(|u| u.last_order.as_ref())
             .is_some_and(|o| o.state == OrderState::NoAck);
-        if no_ack {
-            if let Some(command) = last.clone() {
-                sim.issue(command);
-            }
+        if no_ack && let Some(command) = last.clone() {
+            sim.issue(command);
         }
         if sim.outcome().is_some() {
             t.observe(Event::Phase(Phase::Debrief));

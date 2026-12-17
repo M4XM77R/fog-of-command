@@ -24,6 +24,7 @@ const STREAM_RADIO: u64 = 1;
 const STREAM_SPOTTING: u64 = 2;
 const STREAM_GARBLE: u64 = 3;
 const STREAM_COMBAT: u64 = 4;
+const STREAM_SWAY: u64 = 5;
 
 fn rng(seed: u64, stream: u64) -> ChaCha8Rng {
     let mut rng = ChaCha8Rng::seed_from_u64(seed);
@@ -51,6 +52,8 @@ pub struct Simulation {
     garble_rng: ChaCha8Rng,
     /// How each combat round goes (M10).
     combat_rng: ChaCha8Rng,
+    /// How squads weave off the straight line.
+    sway_rng: ChaCha8Rng,
     pending: VecDeque<ScheduledCommand>,
     /// Per unit: reports sent but not yet on the channel (or, without a
     /// channel, not yet received), in order. `received` holds the tick they are ready.
@@ -106,6 +109,7 @@ impl Simulation {
             spot_rng: rng(seed, STREAM_SPOTTING),
             garble_rng: rng(seed, STREAM_GARBLE),
             combat_rng: rng(seed, STREAM_COMBAT),
+            sway_rng: rng(seed, STREAM_SWAY),
             pending: commands.into(),
             radio_delay: mission.radio_delay(),
             channel: mission.radio.as_ref().map(|_| Channel::default()),
@@ -215,7 +219,7 @@ impl Simulation {
             out.extend(self.give(now, scheduled.command));
         }
 
-        out.extend(self.world.advance_units(&mut self.rng));
+        out.extend(self.world.advance_units(&mut self.rng, &mut self.sway_rng));
         self.world.advance_enemies(now);
         out.extend(
             self.world
@@ -232,7 +236,7 @@ impl Simulation {
         out.extend(self.world.update_stress(now));
 
         let interval = self.report_interval.0;
-        if interval > 0 && now.0 > 0 && now.0 % interval == 0 {
+        if interval > 0 && now.0 > 0 && now.0.is_multiple_of(interval) {
             for (i, unit) in self.world.units.iter().enumerate() {
                 let reports = match unit.kind {
                     UnitKind::Squad => true,
@@ -271,7 +275,7 @@ impl Simulation {
         }
         self.run_channel(now, &mut received);
 
-        if now.0 % StressCurve::EVERY.0 == 0 {
+        if now.0.is_multiple_of(StressCurve::EVERY.0) {
             for (curve, unit) in self.history.stress.iter_mut().zip(self.world.squads()) {
                 let points = u64::from(unit.stress) * 100 / u64::from(STRESS_MAX);
                 curve.samples.push(points as u8);
@@ -748,6 +752,91 @@ mod tests {
             let guess = sim.picture().units()[0].estimate.pos;
             assert!(truth.distance_to(guess) <= 300, "{truth:?} vs {guess:?}");
         }
+    }
+
+    /// A 300 m straight march east with weaving squads.
+    fn weaving(seed: u64) -> (Vec<Pos>, Vec<Pos>, Tick) {
+        let mut m = mission(&[("A", 300, 0)], 0);
+        m.squad_sway_pct = 70;
+        let mut sim = sim_of(&m, seed, Vec::new());
+        let (mut truth, mut guess) = (Vec::new(), Vec::new());
+        while sim.world.units[0].next == 0 && sim.tick() < Tick(6000) {
+            sim.step();
+            truth.push(sim.world.units[0].pos);
+            guess.push(sim.picture().units()[0].estimate.pos);
+        }
+        (truth, guess, sim.tick())
+    }
+
+    #[test]
+    fn the_estimate_circle_covers_a_weaving_squad() {
+        for seed in 0..10 {
+            let mut m = mission(&[("A", 300, 0)], 0);
+            m.squad_sway_pct = 70;
+            let mut sim = sim_of(&m, seed, Vec::new());
+            let mut misses = 0;
+            for _ in 0..3000 {
+                sim.step();
+                let truth = sim.world.units[0].pos;
+                let est = sim.picture().units()[0].estimate;
+                // A step of slack: the estimate moves at whole ticks.
+                if truth.distance_to(est.pos) > est.radius + 1_000 {
+                    misses += 1;
+                }
+            }
+            assert!(
+                misses * 10 <= 3000,
+                "seed {seed}: outside the circle {misses} of 3000 ticks"
+            );
+        }
+    }
+
+    #[test]
+    fn weaving_squads_leave_the_line_but_still_arrive() {
+        let straight = {
+            let mut sim = sim_of(&mission(&[("A", 300, 0)], 0), 1, Vec::new());
+            while sim.world.units[0].next == 0 {
+                sim.step();
+            }
+            sim.tick()
+        };
+        let mut widest = 0;
+        for seed in 0..10 {
+            let (truth, _, arrived) = weaving(seed);
+            assert_eq!(truth.last(), Some(&Pos::from_metres(300, 0)), "seed {seed}");
+            let off = truth.iter().map(|p| p.y.abs()).max().unwrap();
+            assert!(off > 2_000, "seed {seed}: only {off} mm off the line");
+            // Never more than 35° off the line to the waypoint (tan 35° = 0.7).
+            let goal = Pos::from_metres(300, 0);
+            for w in truth.windows(2) {
+                let (mx, my) = (w[1].x - w[0].x, w[1].y - w[0].y);
+                let (gx, gy) = (goal.x - w[0].x, goal.y - w[0].y);
+                let along = mx * gx + my * gy;
+                let across = (mx * gy - my * gx).abs();
+                assert!(along > 0, "seed {seed}: walks away {w:?}");
+                assert!(across * 100 <= along * 71, "seed {seed}: too steep {w:?}");
+            }
+            // Progress along the route stays close to a straight march (+15 %).
+            assert!(
+                arrived.0 <= straight.0 * 115 / 100,
+                "seed {seed}: {arrived:?} vs {straight:?}"
+            );
+            widest = widest.max(off);
+        }
+        assert!(
+            widest < 40_000,
+            "drift stays in sight of the line: {widest}"
+        );
+        // Same seed, same path (rule 2); another seed, another path.
+        assert_eq!(weaving(3).0, weaving(3).0);
+        assert_ne!(weaving(3).0, weaving(4).0);
+    }
+
+    #[test]
+    fn weaving_is_off_by_default() {
+        let mut sim = sim_of(&mission(&[("A", 300, 0)], 0), 1, Vec::new());
+        sim.run_until(Tick(200));
+        assert_eq!(sim.world.units[0].pos.y, 0);
     }
 
     fn halt() -> Command {

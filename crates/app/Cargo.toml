@@ -1,0 +1,23 @@
+[package]
+name = "fog-of-command"
+version = "0.10.0"
+edition = "2024"
+rust-version = "1.97.1"
+description = "Native game client: Bevy draws the map, egui the menus, radio log and orders."
+publish = false
+
+[[bin]]
+name = "fog-of-command"
+path = "src/main.rs"
+
+[dependencies]
+sim = { path = "../sim" }
+game = { path = "../game" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Engine: window, 2D rendering, input, audio. Only the 2D parts.
+bevy = { version = "0.20.1", default-features = false, features = ["2d", "bevy_audio", "wav"] }
+# Menus, lists and text fields on top of Bevy.
+bevy_egui = { version = "0.43.2", default-features = false, features = ["render", "default_fonts", "manage_clipboard", "open_url"] }
+# Platform data folder for save.json (same place as the Tauri version).
+dirs = "6"

@@ -88,6 +88,10 @@ pub struct UnitBrief {
     /// How much the speed may vary, in mm per tick.
     #[serde(skip)]
     pub jitter: i64,
+    /// How much the squad weaves off the line, percent of its step
+    /// (`Mission::squad_sway_pct`). The player knows their people march unevenly.
+    #[serde(skip)]
+    pub sway_pct: i64,
     /// How far the unit can see, in mm (briefed).
     #[serde(skip)]
     pub spot_range: i64,
@@ -167,6 +171,7 @@ impl Briefing {
                 class: s.class,
                 speed: per_tick(s.speed_mm_per_s),
                 jitter: per_tick(s.speed_jitter_mm_per_s),
+                sway_pct: mission.squad_sway_pct.clamp(0, 90),
                 spot_range: s.spot_range_m.max(0) * 1000,
             })
             .collect();
@@ -183,6 +188,7 @@ impl Briefing {
                 class: None,
                 speed: per_tick(d.speed_mm_per_s),
                 jitter: 0,
+                sway_pct: 0,
                 spot_range: d.spot_range_m.max(0) * 1000,
             });
         }
@@ -199,6 +205,7 @@ impl Briefing {
                 class: None,
                 speed: 0,
                 jitter: 0,
+                sway_pct: 0,
                 spot_range: post.spot_range_m.max(0) * 1000,
             });
         }
@@ -400,6 +407,9 @@ pub struct Estimate {
     /// How far off the unit may be, in mm. Grows with the time since the last fix.
     pub radius: i64,
 }
+
+/// Most extra uncertainty for a weaving squad, in mm.
+const SWAY_SPREAD_MAX: i64 = 15_000;
 
 /// Speed in mm/s to mm per tick, as the world uses it.
 fn per_tick(mm_per_s: i64) -> i64 {
@@ -636,21 +646,21 @@ impl PlayerPicture {
             }
             Command::Withdraw { .. } => {}
         }
-        if let Command::Order { to, action, on } = command {
-            if let Some(unit) = self.unit_mut(to) {
-                match (on, action) {
-                    (Some(codeword), _) => {
-                        unit.waiting.retain(|o| o.codeword != *codeword);
-                        unit.waiting.push(CodewordOrder {
-                            codeword: *codeword,
-                            action: action.clone(),
-                        });
-                    }
-                    (None, Action::SetRoute(route)) if unit.kind != UnitKind::Post => {
-                        unit.set_route(route.clone());
-                    }
-                    _ => {}
+        if let Command::Order { to, action, on } = command
+            && let Some(unit) = self.unit_mut(to)
+        {
+            match (on, action) {
+                (Some(codeword), _) => {
+                    unit.waiting.retain(|o| o.codeword != *codeword);
+                    unit.waiting.push(CodewordOrder {
+                        codeword: *codeword,
+                        action: action.clone(),
+                    });
                 }
+                (None, Action::SetRoute(route)) if unit.kind != UnitKind::Post => {
+                    unit.set_route(route.clone());
+                }
+                _ => {}
             }
         }
         self.radio_log.push(RadioEntry::Order {
@@ -1082,9 +1092,12 @@ impl UnitPicture {
                 break;
             }
         }
+        // Weaving squads drift off the line: about a quarter of their sway
+        // share of the way since the fix, at most `SWAY_SPREAD_MAX`.
+        let sway = (travelled * brief.sway_pct / 400).min(SWAY_SPREAD_MAX);
         Estimate {
             pos,
-            radius: (scale(brief.jitter) * elapsed).min(travelled),
+            radius: (scale(brief.jitter) * elapsed).min(travelled) + sway,
         }
     }
 

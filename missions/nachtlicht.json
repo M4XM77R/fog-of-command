@@ -426,5 +426,6 @@
   ],
   "subdue": {
     "rules": "silent_only"
-  }
+  },
+  "squad_sway_pct": 70
 }
